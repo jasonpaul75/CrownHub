@@ -1,0 +1,352 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper: get current user's role (or null)
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    // Helper: is the event's director
+    function isEventDirector(eventId) {
+      return get(/databases/$(database)/documents/events/$(eventId)).data.directorId == request.auth.uid;
+    }
+
+    // Helper: is admin
+    function isAdmin() {
+      return request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Users: all authenticated can read; users write own doc; admins can update or delete any user
+    match /users/{userId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.auth.uid == userId;
+      allow update: if request.auth != null && (request.auth.uid == userId || isAdmin());
+      allow delete: if request.auth != null && (request.auth.uid == userId || isAdmin());
+    }
+    // Private user data (firstName, lastName, address, phoneNumber, dateOfBirth): only owner or admin can read
+    match /users/{userId}/private/{docId} {
+      allow read: if request.auth != null && (request.auth.uid == userId || isAdmin());
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Usernames: used for signup/login uniqueness. Read allowed for all (signup checks if taken). Users can claim only for themselves.
+    match /usernames/{usernameKey} {
+      allow read: if true;
+      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if request.auth != null && resource.data.userId == request.auth.uid;
+    }
+
+    // Events: created via createEvent Cloud Function (enforces billing limits); director or admin can update/delete; public read when store enabled OR schedule has content (for share link)
+    match /events/{eventId} {
+      allow read: if request.auth != null 
+        || resource.data.publicStoreEnabled == true 
+        || ('schedule' in resource.data && resource.data.schedule != '');
+      allow create: if false;  // Only Cloud Function createEvent can create (admin SDK bypasses rules)
+      allow update, delete: if request.auth != null && (resource.data.directorId == request.auth.uid || isAdmin());
+    }
+
+    // Event products (merchandise): public read when event has publicStoreEnabled
+    match /events/{eventId}/products/{productId} {
+      allow read: if request.auth != null
+        || (exists(/databases/$(database)/documents/events/$(eventId))
+            && get(/databases/$(database)/documents/events/$(eventId)).data.publicStoreEnabled == true);
+      allow write: if request.auth != null && isEventDirector(eventId);
+    }
+
+    // Event services: public read when event has publicStoreEnabled
+    match /events/{eventId}/services/{serviceId} {
+      allow read: if request.auth != null
+        || (exists(/databases/$(database)/documents/events/$(eventId))
+            && get(/databases/$(database)/documents/events/$(eventId)).data.publicStoreEnabled == true);
+      allow write: if request.auth != null && isEventDirector(eventId);
+    }
+
+    // Ticketed portions: public read when store enabled; director write
+    match /events/{eventId}/ticketedPortions/{portionId} {
+      allow read: if request.auth != null
+        || (exists(/databases/$(database)/documents/events/$(eventId))
+            && get(/databases/$(database)/documents/events/$(eventId)).data.publicStoreEnabled == true);
+      allow write: if request.auth != null && isEventDirector(eventId);
+    }
+
+    // Tickets: created by Cloud Function; director read only; no client writes
+    match /events/{eventId}/tickets/{ticketId} {
+      allow read: if request.auth != null && isEventDirector(eventId);
+      allow create: if false;
+      allow update, delete: if false;
+    }
+
+    // Registrations (contestant check-in, QR, invoice): director reads; linked user can read own for in-app QR
+    match /events/{eventId}/registrations/{registrationId} {
+      allow read: if request.auth != null && (
+        isEventDirector(eventId)
+        || resource.data.linkedUserId == request.auth.uid
+      );
+      allow create, update, delete: if false;  // Cloud Functions use admin SDK
+    }
+
+    // Event orders: created by Cloud Function; director can read; user can read own orders (where userId matches)
+    match /events/{eventId}/orders/{orderId} {
+      allow read: if request.auth != null && (
+        isEventDirector(eventId)
+        || resource.data.userId == request.auth.uid
+      );
+      allow create: if false;
+      allow update, delete: if false;
+    }
+
+    // Event subcollections: director manages most; judges write areaResults/scores; users write userScores
+    match /events/{eventId}/contestants/{docId} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && isEventDirector(eventId);
+    }
+
+    match /events/{eventId}/judges/{docId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && isEventDirector(eventId);
+      allow update: if request.auth != null && (
+        isEventDirector(eventId)
+        || (resource.data.email != null
+            && request.auth.token.email != null
+            && resource.data.email.toLowerCase() == request.auth.token.email.toLowerCase()
+            && request.resource.data.userId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userId']))
+      );
+      allow delete: if request.auth != null && isEventDirector(eventId);
+    }
+
+    match /events/{eventId}/areas/{docId} {
+      allow read: if request.auth != null
+        || (exists(/databases/$(database)/documents/events/$(eventId))
+            && get(/databases/$(database)/documents/events/$(eventId)).data.publicStoreEnabled == true);
+      allow write: if request.auth != null && isEventDirector(eventId);
+    }
+
+    match /events/{eventId}/divisions/{docId} {
+      allow read: if request.auth != null
+        || (exists(/databases/$(database)/documents/events/$(eventId))
+            && get(/databases/$(database)/documents/events/$(eventId)).data.publicStoreEnabled == true);
+      allow write: if request.auth != null && isEventDirector(eventId);
+    }
+
+    match /events/{eventId}/supremeDivisions/{docId} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && isEventDirector(eventId);
+    }
+
+    match /events/{eventId}/deductions/{docId} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null && isEventDirector(eventId);
+    }
+
+    match /events/{eventId}/posts/{docId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && isEventDirector(eventId);
+      allow delete: if request.auth != null && (isEventDirector(eventId) || isAdmin());
+    }
+
+    // Helper: is this auth uid a registered station for this judge (anon user linked by director)
+    function isStationJudge(eventId, judgeId) {
+      return exists(/databases/$(database)/documents/eventStations/$(eventId)/judges/$(judgeId))
+        && get(/databases/$(database)/documents/eventStations/$(eventId)/judges/$(judgeId)).data.anonUid == request.auth.uid;
+    }
+
+    // areaResults: judges write when finishing (judgeId matches auth uid OR station registration); director can write for Recompute
+    match /events/{eventId}/areaResults/{docId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && (
+        isEventDirector(eventId)
+        || request.resource.data.judgeId == request.auth.uid
+        || isStationJudge(eventId, request.resource.data.judgeId)
+      );
+      allow delete: if request.auth != null && isEventDirector(eventId);
+    }
+
+    // scores: judges write per-contestant scores (judgeId matches auth uid OR station registration)
+    match /events/{eventId}/scores/{docId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && (
+        request.resource.data.judgeId == request.auth.uid
+        || isStationJudge(eventId, request.resource.data.judgeId)
+      );
+      allow delete: if request.auth != null;
+    }
+
+    // eventStations: written by Cloud Function only (admin SDK bypasses rules)
+    match /eventStations/{eventId}/judges/{judgeId} {
+      allow read, write: if false;
+    }
+
+    // stationTokens: written by Cloud Function only
+    match /stationTokens/{tokenId} {
+      allow read, write: if false;
+    }
+
+    // userScores: users write their own audience ratings (userId in doc must match auth)
+    match /events/{eventId}/userScores/{docId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow delete: if request.auth != null && (request.auth.uid == resource.data.userId || isEventDirector(eventId));
+    }
+
+    // userVotes: audience voting; docId = userId; users read all (leaderboard), write only own doc
+    match /events/{eventId}/userVotes/{userId} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && userId == request.auth.uid;
+      allow delete: if request.auth != null && (userId == request.auth.uid || isEventDirector(eventId));
+    }
+
+    // User posts (social feed): users create in own posts subcollection; all auth read
+    match /users/{userId}/posts/{postId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow update, delete: if request.auth != null && request.auth.uid == userId;
+      match /likes/{likeId} {
+        allow read: if request.auth != null;
+        allow create, delete: if request.auth != null && request.auth.uid == likeId;
+      }
+      match /comments/{commentId} {
+        allow read: if request.auth != null;
+        allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      }
+    }
+
+    // Event post likes and comments
+    match /events/{eventId}/posts/{postId} {
+      match /likes/{likeId} {
+        allow read: if request.auth != null;
+        allow create, delete: if request.auth != null && request.auth.uid == likeId;
+      }
+      match /comments/{commentId} {
+        allow read: if request.auth != null;
+        allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      }
+    }
+
+    // Event credits (per-event vote credits): owner reads; only Cloud Function writes
+    match /users/{userId}/eventCredits/{eventId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create, update, delete: if false;
+    }
+
+    // User store items (marketplace listings): owner writes; all auth read
+    match /users/{userId}/storeItems/{itemId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Marketplace index (top-level; avoids collection group): auth read; owner write when authorId matches
+    match /marketplaceItems/{itemId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.authorId == request.auth.uid;
+      allow update, delete: if request.auth != null && resource.data.authorId == request.auth.uid;
+    }
+
+    // Vendor availability slots: owner writes; any auth can read (for booking)
+    match /users/{vendorId}/availability/{slotId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null && request.auth.uid == vendorId;
+    }
+
+    // Vendor bookings: buyer creates; vendor and buyer can read; vendor can update status
+    match /vendorBookings/{bookingId} {
+      allow read: if request.auth != null && (
+        resource.data.buyerId == request.auth.uid
+        || resource.data.vendorId == request.auth.uid
+      );
+      allow create: if request.auth != null
+        && request.resource.data.buyerId == request.auth.uid
+        && request.resource.data.vendorId != request.auth.uid;
+      allow update: if request.auth != null && resource.data.vendorId == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // Purchase requests (user-to-user): buyer creates; seller reads/updates
+    match /users/{sellerId}/purchaseRequests/{requestId} {
+      allow read: if request.auth != null && (request.auth.uid == sellerId || resource.data.buyerId == request.auth.uid);
+      allow create: if request.auth != null && request.resource.data.buyerId == request.auth.uid && request.auth.uid != sellerId;
+      allow update, delete: if request.auth != null && (request.auth.uid == sellerId || resource.data.buyerId == request.auth.uid);
+    }
+
+    // Marketplace orders: created by Cloud Function on checkout; buyer reads own; seller reads orders containing their items
+    match /marketplaceOrders/{orderId} {
+      allow read: if request.auth != null && (
+        resource.data.buyerId == request.auth.uid
+        || request.auth.uid in resource.data.sellerIds
+      );
+      allow create, update, delete: if false;
+      // Sellers can update their fulfillment status
+      match /fulfillment/{sellerId} {
+        allow read: if request.auth != null && (
+          sellerId == request.auth.uid
+          || get(/databases/$(database)/documents/marketplaceOrders/$(orderId)).data.buyerId == request.auth.uid
+        );
+        allow create, update: if request.auth != null && sellerId == request.auth.uid
+          && request.auth.uid in get(/databases/$(database)/documents/marketplaceOrders/$(orderId)).data.sellerIds;
+        allow delete: if false;
+      }
+    }
+
+    // FCM tokens: user writes own tokens for push notifications
+    match /users/{userId}/fcmTokens/{tokenId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Notifications (e.g. booking status, marketplace sale): vendor creates when accepting/declining; Cloud Function creates marketplace_sale; recipient reads/updates/deletes
+    match /users/{userId}/notifications/{notifId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create: if request.auth != null && request.resource.data.vendorId == request.auth.uid;
+      allow update, delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Vote credit application logs: written by Cloud Function only; admins can read for auditing
+    match /voteCreditLogs/{logId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;  // Only Cloud Function (admin SDK) can write
+    }
+
+    // Chargeback disputes: written by Stripe webhook (Cloud Function); admins can read
+    match /chargebackDisputes/{disputeId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Reports: any authenticated user can create; only admins can read
+    match /reports/{reportId} {
+      allow create: if request.auth != null
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow read, update: if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Event followers: users follow events; auth read; add/remove own follow
+    match /events/{eventId}/followers/{userId} {
+      allow read: if request.auth != null;
+      allow create, delete: if request.auth != null && request.auth.uid == userId;
+      allow update: if false;
+    }
+
+    // Event groups: director creates; moderator and participants can read
+    match /events/{eventId}/groups/{groupId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null && isEventDirector(eventId);
+    }
+
+    // E2EE conversations: participants can read; participants + director/group moderator can create messages
+    match /conversations/{convId} {
+      allow read: if request.auth != null && request.auth.uid in resource.data.participantIds;
+      allow create: if request.auth != null && request.auth.uid in request.resource.data.participantIds;
+      allow update, delete: if false;
+      match /messages/{msgId} {
+        allow read: if request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+        allow create: if request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
+          && request.resource.data.senderId == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

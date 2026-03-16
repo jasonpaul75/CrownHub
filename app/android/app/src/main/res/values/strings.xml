@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Crown Hub</string>
+    <string name="title_activity_main">Crown Hub</string>
+    <string name="package_name">com.crownhub.app</string>
+    <string name="custom_url_scheme">com.crownhub.app</string>
+</resources>

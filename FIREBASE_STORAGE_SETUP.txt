@@ -1,0 +1,13 @@
+Firebase Storage is required for headshot photos. If uploads stay on "Uploading..." or fail, enable Storage:
+
+1. Go to https://console.firebase.google.com
+2. Select your Crown Hub project
+3. In the left menu: Build → Storage
+4. Click "Get started"
+5. IMPORTANT: Choose "Start in test mode" so the app can upload. (You can add stricter rules later.)
+6. Pick a location (e.g. us-central1) and click Done
+7. Refresh the Crown Hub app and try uploading again
+
+If you're stuck on "Uploading...": Refresh the page to reset, then enable Storage as above before trying again.
+
+Note: Some regions may require the Blaze plan. The free tier includes Storage allowance.

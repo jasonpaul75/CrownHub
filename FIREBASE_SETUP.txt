@@ -1,0 +1,17 @@
+Before Step 4 (pasting config), do this in the Firebase Console:
+
+1. ENABLE EMAIL/PASSWORD LOGIN
+   - Left menu: Build → Authentication
+   - Click "Get started" if needed
+   - Open the "Sign-in method" tab
+   - Click "Email/Password", turn Enable ON, Save
+
+2. CREATE FIRESTORE DATABASE
+   - Left menu: Build → Firestore Database
+   - Click "Create database"
+   - Step 1: Select "Standard edition"
+   - Step 2: Leave Database ID as (default), Location: nam5 (United States)
+   - Step 3 Configure: Select "Start in test mode" (so the app can work now; we will add proper security rules later, before the 30-day limit)
+   - Click Create
+
+3. Then get your web app config (Project settings → Your apps → add Web app if needed) and paste it into app/src/firebase.js as described in WHERE_TO_PASTE_FIREBASE.md

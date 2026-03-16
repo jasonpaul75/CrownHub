@@ -1,0 +1,219 @@
+/* Crown Hub — global theme: gold, glassmorphism, regal aesthetic */
+
+:root {
+  --ch-gold: #c9a227;
+  --ch-gold-light: #e5c76b;
+  --ch-gold-dark: #a67c00;
+  --ch-purple-dark: #1a1428;
+  --ch-purple-mid: #2d1f4e;
+  --ch-purple-glass: rgba(60, 40, 80, 0.5);
+  --ch-purple-glass-border: rgba(201, 162, 39, 0.3);
+  --ch-font-serif: 'Cormorant Garamond', serif;
+  --ch-font-sans: 'Outfit', sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  font-family: var(--ch-font-sans);
+  background: #0f0a1a;
+  overflow-x: hidden;
+  color: rgba(255, 255, 255, 0.95);
+}
+
+#root {
+  min-height: 100vh;
+}
+
+/* Typography */
+h1, h2, h3 {
+  font-family: var(--ch-font-serif);
+  font-weight: 700;
+  color: var(--ch-gold);
+}
+
+h1 { font-size: clamp(1.75rem, 4vw, 2.25rem); }
+h2 { font-size: clamp(1.25rem, 3vw, 1.5rem); }
+h3 { font-size: 1.125rem; }
+
+/* Buttons — global base */
+button {
+  font-family: var(--ch-font-sans);
+  transition: opacity 0.15s ease;
+}
+
+button:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+/* Crown Hub utility classes */
+.ch-card {
+  background: var(--ch-purple-glass);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-radius: 20px;
+  border: 1px solid var(--ch-purple-glass-border);
+  color: #fff;
+}
+
+.ch-card-light {
+  background: linear-gradient(135deg, rgba(255,255,255,0.98) 0%, rgba(248,248,252,0.98) 100%);
+  border: 1px solid var(--ch-purple-glass-border);
+  border-radius: 16px;
+  color: var(--ch-purple-mid);
+  box-shadow: 0 2px 12px rgba(0,0,0,0.08);
+}
+
+.ch-btn {
+  padding: 12px 28px;
+  background: var(--ch-gold-light);
+  color: var(--ch-purple-dark);
+  border: 2px solid var(--ch-gold-dark);
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: var(--ch-font-sans);
+}
+
+.ch-btn-secondary {
+  padding: 10px 22px;
+  background: var(--ch-gold-light);
+  color: var(--ch-purple-mid);
+  border: 2px solid var(--ch-gold-dark);
+  border-radius: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: var(--ch-font-sans);
+  text-decoration: none;
+  display: inline-block;
+}
+
+.ch-btn-dark {
+  padding: 12px 28px;
+  background: var(--ch-purple-dark);
+  color: #fff;
+  border: 2px solid var(--ch-gold);
+  border-radius: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.ch-input {
+  width: 100%;
+  padding: 12px 18px;
+  font-size: 16px;
+  border: none;
+  border-radius: 999px;
+  background: #fff;
+  color: #333;
+  font-family: var(--ch-font-sans);
+}
+
+textarea.ch-input {
+  border-radius: 12px;
+  min-height: 80px;
+}
+
+.ch-input:focus {
+  outline: 2px solid var(--ch-gold);
+  outline-offset: 2px;
+}
+
+/* Default inputs/selects/textarea when inside dark/glass context */
+.ch-card input,
+.ch-card select,
+.ch-card textarea {
+  padding: 12px 18px;
+  font-size: 16px;
+  border: none;
+  border-radius: 999px;
+  background: #fff;
+  color: #333;
+  font-family: var(--ch-font-sans);
+}
+
+.ch-card label {
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* Create post textarea placeholder */
+.ch-post-textarea::placeholder {
+  color: #fff;
+}
+
+/* Search bar - same as other boxes, white text and placeholder */
+.ch-search-input {
+  color: #fff !important;
+}
+.ch-search-input::placeholder {
+  color: #fff;
+}
+.ch-search-input:-webkit-autofill {
+  -webkit-text-fill-color: #fff !important;
+}
+
+/* Create post visibility select */
+.ch-visibility-select option {
+  background: #1a1428;
+  color: #fff;
+}
+
+/* Links */
+a {
+  color: var(--ch-gold-light);
+}
+
+a:hover {
+  color: var(--ch-gold);
+}
+
+/* Mobile-first responsive utilities */
+@media (max-width: 640px) {
+  body {
+    padding-left: env(safe-area-inset-left, 0);
+    padding-right: env(safe-area-inset-right, 0);
+  }
+}
+
+/* Prevent iOS zoom on input focus (use 16px+ font) */
+@media (max-width: 640px) {
+  input, select, textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Scrollable tables on small screens */
+.table-scroll-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0 -16px;
+  padding: 0 16px;
+}
+
+/* Responsive containers */
+@media (max-width: 640px) {
+  .mobile-padding {
+    padding: 12px 16px !important;
+  }
+  .mobile-full-width {
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+}

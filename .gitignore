@@ -1,0 +1,26 @@
+# Environment variables (secrets)
+.env
+.env.local
+.env.*.local
+app/.env
+app/.env.local
+app/.env.production.local
+
+# Dependencies
+node_modules/
+app/node_modules/
+functions/node_modules/
+
+# Build outputs
+app/dist/
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*

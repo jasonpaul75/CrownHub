@@ -1,0 +1,30 @@
+How to get a Photo URL (free — no upgrade needed)
+================================================
+
+You can add headshot photos by pasting a link to the image. Here's how to get a link:
+
+OPTION 1: Imgur (easy)
+1. Go to https://imgur.com
+2. Click "New post" and upload your image
+3. Right-click the image and choose "Copy image address" (or similar)
+4. Paste that URL into the "Photo URL" or "Paste photo URL" field in Crown Hub
+
+OPTION 2: Google Drive
+1. Upload the image to Google Drive
+2. Right-click the file → Share → Change to "Anyone with the link"
+3. Copy the link. It will look like: https://drive.google.com/file/d/XXXXX/view
+4. Change it to: https://drive.google.com/uc?export=view&id=XXXXX
+   (Replace XXXXX with the ID from the middle of your link, the part between /d/ and /view)
+5. Paste into Crown Hub
+
+OPTION 3: Dropbox
+1. Upload to Dropbox
+2. Click Share → Copy link
+3. Change the end of the URL: if it has ?dl=0, change to ?raw=1
+4. Paste into Crown Hub
+
+OPTION 4: Your own website or Facebook/Instagram
+- For Facebook/Instagram: Right-click the image → "Copy image address" (may not always work)
+- For a website: Right-click the image → "Copy image address"
+
+If an image doesn't show, the link might not be a "direct" link. Try Imgur for the most reliable free option.

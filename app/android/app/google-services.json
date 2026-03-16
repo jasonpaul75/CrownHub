@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "813928490615",
+    "project_id": "crown-hub-586a9",
+    "storage_bucket": "crown-hub-586a9.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:813928490615:android:3fd2ddb55cff097bcc0872",
+        "android_client_info": {
+          "package_name": "com.crownhub.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBUzy6xXe0WiqbdcEU09fySgzZFfFeY35o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
