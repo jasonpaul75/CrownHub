@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useParams, Link } from 'react-router-dom'
 import {
-  doc, getDoc, addDoc, collection, deleteDoc, onSnapshot, setDoc, query, where, orderBy, getDocs, updateDoc,
+  doc, getDoc, addDoc, collection, deleteDoc, onSnapshot, setDoc, query, where, orderBy, updateDoc,
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { auth, db, storage, functions, httpsCallable } from '../firebase'
@@ -15,7 +15,6 @@ export default function UserStoreManagement() {
   const isOwner = currentUserId === userId
   const [profile, setProfile] = useState(null)
   const [items, setItems] = useState([])
-  const [loading, setLoading] = useState(true)
   const [adding, setAdding] = useState(false)
   const [addName, setAddName] = useState('')
   const [addDescription, setAddDescription] = useState('')
@@ -50,11 +49,9 @@ export default function UserStoreManagement() {
 
   useEffect(() => {
     if (!userId) {
-      setLoading(false)
       return
     }
     if (!isOwner) {
-      setLoading(false)
       return
     }
     const unsubUser = onSnapshot(doc(db, 'users', userId), (snap) => {
@@ -87,10 +84,8 @@ export default function UserStoreManagement() {
       },
       (err) => {
         console.error('storeItems snapshot error:', err)
-        setLoading(false)
       }
     )
-    setLoading(false)
     return () => {
       unsub()
       if (typeof unsubUser === 'function') unsubUser()

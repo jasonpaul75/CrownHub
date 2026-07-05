@@ -43,8 +43,9 @@ export default function DirectorContactSupport() {
 
       <form onSubmit={handleSubmit} style={{ ...cardGlass, padding: 24, borderRadius: 16, marginBottom: 24 }}>
         <div style={{ marginBottom: 20 }}>
-          <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>Your name</label>
+          <label htmlFor="support-name" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>Your name</label>
           <input
+            id="support-name"
             type="text"
             value={form.name}
             onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
@@ -53,8 +54,9 @@ export default function DirectorContactSupport() {
           />
         </div>
         <div style={{ marginBottom: 20 }}>
-          <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>Email</label>
+          <label htmlFor="support-email" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>Email</label>
           <input
+            id="support-email"
             type="email"
             value={form.email}
             onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
@@ -64,8 +66,9 @@ export default function DirectorContactSupport() {
           />
         </div>
         <div style={{ marginBottom: 24 }}>
-          <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>How can we help?</label>
+          <label htmlFor="support-message" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>How can we help?</label>
           <textarea
+            id="support-message"
             value={form.message}
             onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))}
             placeholder="Describe your question or issue..."
@@ -83,7 +86,7 @@ export default function DirectorContactSupport() {
           {sending ? 'Sending…' : 'Send message'}
         </button>
         {result && (
-          <p style={{ marginTop: 16, color: result.success ? '#a8e6a8' : '#f08a8a', fontSize: 14 }}>{result.msg}</p>
+          <p role="alert" id="support-result" style={{ marginTop: 16, color: result.success ? '#a8e6a8' : '#f08a8a', fontSize: 14 }}>{result.msg}</p>
         )}
       </form>
 

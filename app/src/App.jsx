@@ -1,12 +1,28 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, lazy, Suspense } from 'react'
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { onAuthStateChanged } from 'firebase/auth'
 import { doc, onSnapshot } from 'firebase/firestore'
 import { auth, db, initAnalyticsIfConsented } from './firebase'
 import Login from './pages/Login'
-import Admin from './pages/Admin'
-import AdminUserView from './pages/AdminUserView'
 import DirectorLayout from './DirectorLayout'
+
+const Admin = lazy(() => import('./pages/Admin'))
+const AdminUserView = lazy(() => import('./pages/AdminUserView'))
+const AdminEventJudgeScores = lazy(() => import('./pages/AdminEventJudgeScores'))
+const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'))
+const TermsOfService = lazy(() => import('./pages/TermsOfService'))
+const CommunityGuidelines = lazy(() => import('./pages/CommunityGuidelines'))
+const RefundPolicy = lazy(() => import('./pages/RefundPolicy'))
+const EULA = lazy(() => import('./pages/EULA'))
+const Legal = lazy(() => import('./pages/Legal'))
+const CookiePolicy = lazy(() => import('./pages/CookiePolicy'))
+const AccessibilityStatement = lazy(() => import('./pages/AccessibilityStatement'))
+const OpenSourceNotices = lazy(() => import('./pages/OpenSourceNotices'))
+const ChildrensPrivacyCOPPA = lazy(() => import('./pages/ChildrensPrivacyCOPPA'))
+const AgeRatingContentDisclosure = lazy(() => import('./pages/AgeRatingContentDisclosure'))
+const ParentalConsentMinorControls = lazy(() => import('./pages/ParentalConsentMinorControls'))
+const BetaTestingDisclaimer = lazy(() => import('./pages/BetaTestingDisclaimer'))
+const PrivacySettings = lazy(() => import('./pages/PrivacySettings'))
 import Director from './pages/Director'
 import ExistingJudges from './pages/ExistingJudges'
 import EventDetailLayout from './pages/EventDetailLayout'
@@ -21,14 +37,19 @@ import EventStore from './pages/EventStore'
 import EventScores from './pages/EventScores'
 import EventScoresDivision from './pages/EventScoresDivision'
 import EventContestantScoreSheets from './pages/EventContestantScoreSheets'
+import EventAuditTrail from './pages/EventAuditTrail'
 import EventScoresMatrix from './pages/EventScoresMatrix'
 import EventScoresRaw from './pages/EventScoresRaw'
 import EventOrders from './pages/EventOrders'
 import TicketScanner from './pages/TicketScanner'
 import EventSchedule from './pages/EventSchedule'
-import EventScheduleShare from './pages/EventScheduleShare'
 import EventMessages from './pages/EventMessages'
 import EventGroupMessage from './pages/EventGroupMessage'
+import EventSetupWizard from './components/EventSetupWizard'
+import ContestantLayout from './pages/ContestantLayout'
+import AdminLayout from './AdminLayout'
+import ContestantPortal from './pages/ContestantPortal'
+import ContestantEventDetail from './pages/ContestantEventDetail'
 import UserMessages from './pages/UserMessages'
 import DirectorQuickStart from './pages/DirectorQuickStart'
 import DirectorGuide from './pages/DirectorGuide'
@@ -36,9 +57,11 @@ import JudgeLayout from './JudgeLayout'
 import Judge from './pages/Judge'
 import JudgeEventScore from './pages/JudgeEventScore'
 import User from './pages/User'
+import EventBrowse from './pages/EventBrowse'
 import UserLayout from './pages/UserLayout'
 import UserEvent from './pages/UserEvent'
 import UserEventScore from './pages/UserEventScore'
+import ContestantProfile from './pages/ContestantProfile'
 import VoteCreditsStore from './pages/VoteCreditsStore'
 import EventVoteCreditsStore from './pages/EventVoteCreditsStore'
 import UserLeaderboard from './pages/UserLeaderboard'
@@ -69,22 +92,10 @@ import DirectorHelp from './pages/DirectorHelp'
 import DirectorContactSupport from './pages/DirectorContactSupport'
 import DirectorMessages from './pages/DirectorMessages'
 import SuspendedAccount from './pages/SuspendedAccount'
-import PrivacyPolicy from './pages/PrivacyPolicy'
-import TermsOfService from './pages/TermsOfService'
-import CommunityGuidelines from './pages/CommunityGuidelines'
-import RefundPolicy from './pages/RefundPolicy'
-import EULA from './pages/EULA'
-import Legal from './pages/Legal'
-import CookiePolicy from './pages/CookiePolicy'
-import AccessibilityStatement from './pages/AccessibilityStatement'
-import OpenSourceNotices from './pages/OpenSourceNotices'
-import ChildrensPrivacyCOPPA from './pages/ChildrensPrivacyCOPPA'
-import AgeRatingContentDisclosure from './pages/AgeRatingContentDisclosure'
-import ParentalConsentMinorControls from './pages/ParentalConsentMinorControls'
-import BetaTestingDisclaimer from './pages/BetaTestingDisclaimer'
-import PrivacySettings from './pages/PrivacySettings'
 import CookieConsentBanner from './components/CookieConsentBanner'
+import OfflineBanner from './components/OfflineBanner'
 import PWAInstallBanner from './components/PWAInstallBanner'
+import SkipLink from './components/SkipLink'
 import { MessagingProvider } from './context/MessagingContext'
 
 function App() {
@@ -224,7 +235,8 @@ function App() {
   if (loading) {
     return (
       <>
-        <div style={pageWrapperStyle}>
+        <SkipLink />
+        <div className="page-bg" id="main" tabIndex={-1} style={pageWrapperStyle}>
           <div style={{ padding: 40, textAlign: 'center', position: 'relative', zIndex: 1 }}>Loading Crown Hub…</div>
         </div>
         <CookieConsentBanner />
@@ -236,7 +248,10 @@ function App() {
   if (!user) {
     return (
       <>
-        <div style={pageWrapperStyle}>
+        <SkipLink />
+        <OfflineBanner />
+        <div className="page-bg" id="main" tabIndex={-1} style={pageWrapperStyle}>
+        <Suspense fallback={<div style={{ padding: 40, textAlign: 'center' }}>Loading…</div>}>
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
@@ -254,6 +269,7 @@ function App() {
           <Route path="/station/event/:eventId/judge/:judgeId" element={<StationJudgeScore />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
         </div>
         <CookieConsentBanner />
         <PWAInstallBanner />
@@ -266,7 +282,8 @@ function App() {
   if (isStationRoute) {
     return (
       <>
-        <div style={{ ...pageWrapperStyle, backgroundImage: 'url(/app-bg.png)' }}>
+        <SkipLink />
+        <div id="main" className="page-bg" style={{ ...pageWrapperStyle, backgroundImage: 'url(/app-bg.png)' }} tabIndex={-1}>
           <Routes>
             <Route path="/station/event/:eventId/judge/:judgeId" element={<StationJudgeScore />} />
             <Route path="*" element={<Navigate to="/" replace />} />
@@ -281,7 +298,8 @@ function App() {
   if (user && role === null) {
     return (
       <>
-        <div style={pageWrapperStyle}>
+        <SkipLink />
+        <div id="main" className="page-bg" style={pageWrapperStyle} tabIndex={-1}>
         <Routes>
           <Route path="/setup-error" element={<RoleMissing />} />
           <Route path="*" element={<Navigate to="/setup-error" replace />} />
@@ -296,7 +314,8 @@ function App() {
   if (user && userDoc?.suspended && role !== 'admin') {
     return (
       <>
-        <div style={pageWrapperStyle}>
+        <SkipLink />
+        <div id="main" className="page-bg" style={pageWrapperStyle} tabIndex={-1}>
           <SuspendedAccount userDoc={userDoc} />
         </div>
         <CookieConsentBanner />
@@ -311,7 +330,8 @@ function App() {
   if (user && role && !profileComplete) {
     return (
       <>
-        <div style={pageWrapperStyle}>
+        <SkipLink />
+        <div id="main" className="page-bg" style={pageWrapperStyle} tabIndex={-1}>
         <Routes>
           <Route path="/complete-profile" element={<ProfileComplete />} />
           <Route path="*" element={<Navigate to="/complete-profile" replace />} />
@@ -325,9 +345,16 @@ function App() {
   // Logged in: send to role-specific dashboard (EventStore is public, available to all)
   return (
     <>
-    <div style={pageWrapperStyle}>
+    <SkipLink />
+    <OfflineBanner />
+    <div id="main" className="page-bg" style={pageWrapperStyle} tabIndex={-1}>
+    <Suspense fallback={<div style={{ padding: 40, textAlign: 'center' }}>Loading…</div>}>
     <Routes>
       <Route path="/e/:eventId" element={<EventStore />} />
+      <Route path="/contestant" element={<ContestantLayout />}>
+        <Route index element={<ContestantPortal />} />
+        <Route path="event/:eventId" element={<ContestantEventDetail />} />
+      </Route>
       <Route path="/privacy" element={<PrivacyPolicy />} />
       <Route path="/coppa" element={<ChildrensPrivacyCOPPA />} />
       <Route path="/age-rating" element={<AgeRatingContentDisclosure />} />
@@ -342,8 +369,11 @@ function App() {
       <Route path="/accessibility" element={<AccessibilityStatement />} />
       <Route path="/open-source" element={<OpenSourceNotices />} />
       <Route path="/privacy-settings" element={<PrivacySettings />} />
-      <Route path="/admin/user/:userId" element={role === 'admin' ? <AdminUserView /> : <Navigate to="/admin" replace />} />
-      <Route path="/admin" element={role === 'admin' ? <Admin /> : <Navigate to="/" replace />} />
+      <Route path="/admin" element={role === 'admin' ? <AdminLayout /> : <Navigate to="/" replace />}>
+        <Route index element={<Admin />} />
+        <Route path="user/:userId" element={<AdminUserView />} />
+        <Route path="event/:eventId/judge-scores" element={<AdminEventJudgeScores />} />
+      </Route>
       <Route path="/director" element={role === 'director' ? (['free', 'paid', 'paid_one_time'].includes(userDoc?.directorAccess) ? <MessagingProvider><DirectorLayout userDoc={userDoc} /></MessagingProvider> : <DirectorPaywall />) : <Navigate to="/" replace />}>
         <Route index element={<Director />} />
         <Route path="account" element={<DirectorAccount />} />
@@ -354,14 +384,17 @@ function App() {
         <Route path="quick-start" element={<DirectorQuickStart />} />
         <Route path="guide" element={<DirectorGuide />} />
         <Route path="judges" element={<ExistingJudges />} />
+        <Route path="event/new/wizard" element={<EventSetupWizard />} />
         <Route path="event/:eventId" element={<EventDetailLayout />}>
           <Route index element={<EventLanding />} />
+          <Route path="wizard" element={<EventSetupWizard />} />
           <Route path="management" element={<EventManagement />} />
           <Route path="judging" element={<EventJudging />} />
           <Route path="store" element={<EventStoreConfig />} />
           <Route path="scores" element={<EventScores />} />
           <Route path="scores/division/:divisionId" element={<EventScoresDivision />} />
           <Route path="scores/contestant-sheets" element={<EventContestantScoreSheets />} />
+          <Route path="scores/audit" element={<EventAuditTrail />} />
           <Route path="contestants" element={<EventContestants />} />
           <Route path="social" element={<EventSocial />} />
           <Route path="scores/matrix" element={<EventScoresMatrix />} />
@@ -379,6 +412,7 @@ function App() {
       </Route>
       <Route path="/user" element={(role === 'user' || role === 'vendor') ? <MessagingProvider><UserLayout /></MessagingProvider> : <Navigate to="/" replace />}>
         <Route index element={<User />} />
+        <Route path="browse" element={<EventBrowse />} />
         <Route path="feed" element={<FeedRedirect />} />
         <Route path="leaderboard" element={<UserLeaderboard />} />
         <Route path="database" element={<PageantDatabase />} />
@@ -399,6 +433,7 @@ function App() {
         <Route path="profile/:userId" element={<UserProfile />} />
         <Route path="delete-account" element={<UserDeleteAccount />} />
         <Route path="event/:eventId" element={<UserEvent />} />
+        <Route path="event/:eventId/contestant/:contestantId" element={<ContestantProfile />} />
         <Route path="event/:eventId/score" element={<UserEventScore />} />
         <Route path="event/:eventId/buy-credits" element={<EventVoteCreditsStore />} />
         <Route path="event/:eventId/messages/group/:groupId" element={<EventGroupMessage />} />
@@ -416,6 +451,7 @@ function App() {
       />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
     </div>
     <CookieConsentBanner />
     <PWAInstallBanner />

@@ -107,7 +107,7 @@ export default function DirectorMenu({ open, onClose }) {
           </svg>
           My Account
         </Link>
-        {userDoc?.directorAccess === 'paid' && (
+        {(userDoc?.directorAccess === 'paid' || userDoc?.directorAccess === 'free') && (
           <Link
             to={`/director/profile/${auth.currentUser?.uid ?? ''}`}
             onClick={onClose}

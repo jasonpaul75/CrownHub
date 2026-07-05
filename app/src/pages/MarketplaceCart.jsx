@@ -6,7 +6,7 @@ import { calculateSellerBreakdown, calculateFeeBreakdown, FEE_DISCLOSURE } from 
 
 export default function MarketplaceCart() {
   const navigate = useNavigate()
-  const { cart, bySeller, cartTotalCents, removeFromCart, cartCount, updateCartQuantity } = useCart()
+  const { cart, bySeller, removeFromCart, cartCount, updateCartQuantity } = useCart()
 
   if (cartCount === 0) {
     return (
@@ -95,9 +95,9 @@ export default function MarketplaceCart() {
                   </div>
                   {(it.quantity || 1) > 1 && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <button type="button" onClick={() => updateCartQuantity(it.sellerId, it.itemId, Math.max(1, (it.quantity || 1) - 1))} style={{ width: 28, height: 28, padding: 0, fontSize: 16, background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 6, color: '#fff', cursor: 'pointer' }}>−</button>
-                      <span style={{ minWidth: 24, textAlign: 'center', fontSize: 14, color: '#fff' }}>{it.quantity || 1}</span>
-                      <button type="button" onClick={() => updateCartQuantity(it.sellerId, it.itemId, (it.quantity || 1) + 1)} style={{ width: 28, height: 28, padding: 0, fontSize: 16, background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 6, color: '#fff', cursor: 'pointer' }}>+</button>
+                      <button type="button" onClick={() => updateCartQuantity(it.sellerId, it.itemId, Math.max(1, (it.quantity || 1) - 1))} style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0, fontSize: 18, background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 8, color: '#fff', cursor: 'pointer' }} aria-label="Decrease quantity">−</button>
+                      <span style={{ minWidth: 28, textAlign: 'center', fontSize: 14, color: '#fff' }}>{it.quantity || 1}</span>
+                      <button type="button" onClick={() => updateCartQuantity(it.sellerId, it.itemId, (it.quantity || 1) + 1)} style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, padding: 0, fontSize: 18, background: 'rgba(255,255,255,0.15)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 8, color: '#fff', cursor: 'pointer' }} aria-label="Increase quantity">+</button>
                     </div>
                   )}
                   <button

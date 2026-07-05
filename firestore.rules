@@ -12,9 +12,94 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/events/$(eventId)).data.directorId == request.auth.uid;
     }
 
-    // Helper: is admin
+    // Helper: is admin (never call get(users) unless the profile doc exists — anonymous UIDs usually have none)
     function isAdmin() {
-      return request.auth != null && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      let p = /databases/$(database)/documents/users/$(request.auth.uid);
+      return request.auth != null
+        && exists(p)
+        && 'role' in get(p).data
+        && get(p).data.role == 'admin';
+    }
+
+    // Helper: is this auth uid a registered station for this judge (anon user linked by director)
+    function isStationJudge(eventId, judgeId) {
+      return exists(/databases/$(database)/documents/eventStations/$(eventId)/judges/$(judgeId))
+        && get(/databases/$(database)/documents/eventStations/$(eventId)/judges/$(judgeId)).data.anonUid == request.auth.uid;
+    }
+
+    function eventData(eventId) {
+      return get(/databases/$(database)/documents/events/$(eventId)).data;
+    }
+
+    function eventExposesContestantRoster(eventId) {
+      let ev = eventData(eventId);
+      return ('votingEnabled' in ev && ev.votingEnabled == true)
+        || ('publicStoreEnabled' in ev && ev.publicStoreEnabled == true)
+        || ('schedule' in ev && ev.schedule is string && ev.schedule != '');
+    }
+
+    function isListedJudgeForEvent(eventId) {
+      // judgeEmails are normalized to lowercase when synced from judges; Firebase auth
+      // token.email casing can differ (provider-specific), so compare case-insensitively.
+      return request.auth != null
+        && request.auth.token.email != null
+        && 'judgeEmails' in eventData(eventId)
+        && (
+          request.auth.token.email.toLowerCase() in eventData(eventId).judgeEmails
+          || request.auth.token.email in eventData(eventId).judgeEmails
+        );
+    }
+
+    function isStationJudgeSessionForEvent(eventId) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/stationJudgeAnonIndex/$(request.auth.uid)/events/$(eventId));
+    }
+
+    function isGroupModeratorForEvent(eventId) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/events/$(eventId)/groupModeratorIds/$(request.auth.uid));
+    }
+
+    function isFollowingEvent(eventId) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/events/$(eventId)/followers/$(request.auth.uid));
+    }
+
+    function userSavedDirectorOfEvent(eventId) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && 'favoritedDirectorIds' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data
+        && eventData(eventId).directorId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.favoritedDirectorIds;
+    }
+
+    function contestantEmailMatchesAuth() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && (
+          ('email' in resource.data && resource.data.email == request.auth.token.email)
+          || ('signUpEmail' in resource.data && resource.data.signUpEmail == request.auth.token.email)
+        );
+    }
+
+    // Branches that do NOT inspect contestant doc fields — required for unrestricted
+    // collection queries (Firestore "rules are not filters"; see rules-query docs).
+    function contestantListAccess(eventId) {
+      return request.auth != null && (
+        isStationJudgeSessionForEvent(eventId)
+        || isFollowingEvent(eventId)
+        || isGroupModeratorForEvent(eventId)
+        || isListedJudgeForEvent(eventId)
+        || userSavedDirectorOfEvent(eventId)
+        || eventExposesContestantRoster(eventId)
+        || isEventDirector(eventId)
+        || isAdmin()
+      );
+    }
+
+    function canReadContestant(eventId) {
+      return contestantListAccess(eventId)
+        || (request.auth != null && resource.data.userId == request.auth.uid)
+        || contestantEmailMatchesAuth();
     }
 
     // Users: all authenticated can read; users write own doc; admins can update or delete any user
@@ -86,6 +171,12 @@ service cloud.firestore {
       allow create, update, delete: if false;  // Cloud Functions use admin SDK
     }
 
+    // Vote credit payments (per-event): Cloud Function writes; director can read for own event
+    match /eventVoteCreditPayments/{paymentId} {
+      allow read: if request.auth != null && isEventDirector(resource.data.eventId);
+      allow create, update, delete: if false;
+    }
+
     // Event orders: created by Cloud Function; director can read; user can read own orders (where userId matches)
     match /events/{eventId}/orders/{orderId} {
       allow read: if request.auth != null && (
@@ -97,9 +188,19 @@ service cloud.firestore {
     }
 
     // Event subcollections: director manages most; judges write areaResults/scores; users write userScores
+    // Contestants: narrow reads (director, admin, linked contestant, listed judge, station session, group moderator, follower, public-ish event roster)
     match /events/{eventId}/contestants/{docId} {
-      allow read: if request.auth != null;
-      allow write: if request.auth != null && isEventDirector(eventId);
+      // Split get vs list so station judges / listed judges can list the full roster via
+      // contestantListAccess (no per-doc predicates). Single-doc reads still allow email-linked rows.
+      allow get: if canReadContestant(eventId);
+      allow list: if contestantListAccess(eventId)
+        || (request.auth != null && resource.data.userId == request.auth.uid);
+      allow create: if request.auth != null && isEventDirector(eventId);
+      allow update: if request.auth != null && (
+        isEventDirector(eventId)
+        || resource.data.userId == request.auth.uid
+      );
+      allow delete: if request.auth != null && isEventDirector(eventId);
     }
 
     match /events/{eventId}/judges/{docId} {
@@ -140,16 +241,17 @@ service cloud.firestore {
       allow write: if request.auth != null && isEventDirector(eventId);
     }
 
+    // Audit trail: director reads; only director can write (client logs on director actions)
+    match /events/{eventId}/auditLog/{docId} {
+      allow read: if request.auth != null && isEventDirector(eventId);
+      allow create: if request.auth != null && isEventDirector(eventId);
+      allow update, delete: if false;
+    }
+
     match /events/{eventId}/posts/{docId} {
       allow read: if request.auth != null;
       allow create, update: if request.auth != null && isEventDirector(eventId);
       allow delete: if request.auth != null && (isEventDirector(eventId) || isAdmin());
-    }
-
-    // Helper: is this auth uid a registered station for this judge (anon user linked by director)
-    function isStationJudge(eventId, judgeId) {
-      return exists(/databases/$(database)/documents/eventStations/$(eventId)/judges/$(judgeId))
-        && get(/databases/$(database)/documents/eventStations/$(eventId)/judges/$(judgeId)).data.anonUid == request.auth.uid;
     }
 
     // areaResults: judges write when finishing (judgeId matches auth uid OR station registration); director can write for Recompute
@@ -169,13 +271,43 @@ service cloud.firestore {
       allow create, update: if request.auth != null && (
         request.resource.data.judgeId == request.auth.uid
         || isStationJudge(eventId, request.resource.data.judgeId)
+        || isAdmin()
       );
-      allow delete: if request.auth != null;
+      // Delete: same as write ownership, plus director/admin (cleanup / support)
+      allow delete: if request.auth != null && (
+        resource.data.judgeId == request.auth.uid
+        || isStationJudge(eventId, resource.data.judgeId)
+        || isEventDirector(eventId)
+        || isAdmin()
+      );
     }
 
-    // eventStations: written by Cloud Function only (admin SDK bypasses rules)
+    // Written by registerStation CF only (client cannot write).
+    // Client READ must be allowed for the anon session that owns this row — security rules'
+    // get()/exists() use the SAME read rules when evaluating helper functions like isStationJudge.
     match /eventStations/{eventId}/judges/{judgeId} {
-      allow read, write: if false;
+      allow read: if request.auth != null && (
+        resource.data.anonUid == request.auth.uid
+        || isEventDirector(eventId)
+        || isAdmin()
+      );
+      allow write: if false;
+    }
+
+    // Written only by registerStation CF. Exists check powers isStationJudgeSessionForEvent; it
+    // only passes if exists()/get can read this doc — allow the owning anon user (and admins).
+    match /stationJudgeAnonIndex/{anonUid}/events/{eventId} {
+      allow read: if request.auth != null && (
+        anonUid == request.auth.uid
+        || isAdmin()
+      );
+      allow write: if false;
+    }
+
+    // Director-maintained: which user IDs are group moderators (for messaging); used for contestant reads
+    match /events/{eventId}/groupModeratorIds/{moderatorUserId} {
+      allow read: if request.auth != null;
+      allow create, update, delete: if request.auth != null && isEventDirector(eventId);
     }
 
     // stationTokens: written by Cloud Function only
@@ -188,6 +320,12 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow create, update: if request.auth != null && request.resource.data.userId == request.auth.uid;
       allow delete: if request.auth != null && (request.auth.uid == resource.data.userId || isEventDirector(eventId));
+    }
+
+    // promoCodes: vote credit discount codes; director manages; users validate at checkout via Cloud Function
+    match /events/{eventId}/promoCodes/{docId} {
+      allow read: if request.auth != null && isEventDirector(eventId);
+      allow create, update, delete: if request.auth != null && isEventDirector(eventId);
     }
 
     // userVotes: audience voting; docId = userId; users read all (leaderboard), write only own doc

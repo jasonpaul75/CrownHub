@@ -4,7 +4,6 @@
  */
 
 const ALG = { name: 'ECDH', namedCurve: 'P-256' }
-const AES_ALG = { name: 'AES-GCM', length: 256 }
 const AES_PARAMS = { name: 'AES-GCM', length: 256 }
 const IV_LENGTH = 12
 const SALT_LENGTH = 16

@@ -13,7 +13,7 @@ Outward-facing event page with:
 ## Phase 1: Foundation ✓ (Done)
 - [x] Public event page route (`/e/:eventId`)
 - [x] Firestore rules: public read when `publicStoreEnabled`; products/services subcollections
-- [x] Event store toggle in director UI (EventDetail)
+- [x] Event store toggle in director UI (`EventDetailLayout`)
 - [x] Stripe Connect Express onboarding (Cloud Functions: `createConnectAccount`, `createAccountLink`)
 - [x] Director: Connect Stripe button, store link, copy/open store
 

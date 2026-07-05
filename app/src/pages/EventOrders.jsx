@@ -1,9 +1,10 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { doc, getDoc, collection, getDocs, query, orderBy } from 'firebase/firestore'
+import { doc, getDoc, collection, getDocs, query, orderBy, where } from 'firebase/firestore'
 import { auth, db, functions, httpsCallable } from '../firebase'
 import { useDirectorContext } from '../DirectorContext'
 import { DirectorUpgradePrompt } from './DirectorPaywall'
+import SkeletonLoader from '../components/SkeletonLoader'
 import { cardGlass } from '../theme'
 
 function formatPrice(cents) {
@@ -90,50 +91,71 @@ export default function EventOrders() {
   const { hasEventAccess } = useDirectorContext()
   const [event, setEvent] = useState(null)
   const [orders, setOrders] = useState([])
+  const [voteCreditPayments, setVoteCreditPayments] = useState([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [resendLoading, setResendLoading] = useState(null) // orderId when loading
   const [resendMsg, setResendMsg] = useState('')
 
-  useEffect(() => {
+  const load = useCallback(async () => {
     if (!eventId) return
-    async function load() {
-      try {
-        const [eventSnap, ordersSnap] = await Promise.all([
-          getDoc(doc(db, 'events', eventId)),
-          getDocs(query(
-            collection(db, 'events', eventId, 'orders'),
-            orderBy('createdAt', 'desc')
-          )),
-        ])
-        if (eventSnap.exists()) setEvent({ id: eventSnap.id, ...eventSnap.data() })
-        setOrders(ordersSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
-      } catch (e) {
-        console.error(e)
-      }
-      setLoading(false)
+    setLoadError('')
+    try {
+      const [eventSnap, ordersSnap, votePaymentsSnap] = await Promise.all([
+        getDoc(doc(db, 'events', eventId)),
+        getDocs(query(
+          collection(db, 'events', eventId, 'orders'),
+          orderBy('createdAt', 'desc')
+        )),
+        getDocs(query(
+          collection(db, 'eventVoteCreditPayments'),
+          where('eventId', '==', eventId)
+        )),
+      ])
+      if (eventSnap.exists()) setEvent({ id: eventSnap.id, ...eventSnap.data() })
+      setOrders(ordersSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      setVoteCreditPayments(votePaymentsSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
+    } catch (e) {
+      setLoadError(e?.message || 'Could not load orders.')
     }
-    load()
+    setLoading(false)
   }, [eventId])
+  useEffect(() => { load() }, [load])
 
-  const startDt = startDate ? new Date(startDate) : null
-  const endDt = endDate ? new Date(endDate) : null
-  const filteredOrders = useMemo(
-    () => orders
+  const filteredOrders = useMemo(() => {
+    const startDt = startDate ? new Date(startDate) : null
+    const endDt = endDate ? new Date(endDate) : null
+    return orders
       .filter((o) => orderInRange(o, startDt, endDt))
-      .filter((o) => orderMatchesSearch(o, searchQuery)),
-    [orders, startDate, endDate, searchQuery]
-  )
+      .filter((o) => orderMatchesSearch(o, searchQuery))
+  }, [orders, startDate, endDate, searchQuery])
 
   const storeOrders = filteredOrders.filter((o) => o.type === 'store')
   const signupOrders = filteredOrders.filter((o) => o.type === 'contestant_signup')
   const storeTotal = storeOrders.reduce((s, o) => s + (o.amountTotal || 0), 0)
   const signupTotal = signupOrders.reduce((s, o) => s + (o.amountTotal || 0), 0)
-  const grandTotal = storeTotal + signupTotal
+  const voteCreditsTotal = voteCreditPayments.reduce((s, p) => s + (p.amountCents || 0), 0)
+  const grandTotal = storeTotal + signupTotal + voteCreditsTotal
 
-  if (loading) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Loading…</div>
+  if (loading) return (
+    <div style={{ padding: 24, maxWidth: 960, margin: '0 auto' }}>
+      <div style={{ padding: 24, ...cardGlass, borderRadius: 20 }}>
+        <SkeletonLoader variant="list" lines={4} />
+        <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {[1, 2, 3, 4, 5].map((i) => <div key={i} className="ch-skeleton" style={{ height: 56, borderRadius: 12 }} />)}
+        </div>
+      </div>
+    </div>
+  )
+  if (loadError && !event) return (
+    <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>
+      <p style={{ margin: '0 0 16px', color: 'rgba(255,180,180,0.95)' }}>{loadError}</p>
+      <button onClick={() => { setLoading(true); load(); }} style={{ padding: '10px 24px', background: 'var(--ch-gold)', color: '#1a1428', border: 'none', borderRadius: 10, fontWeight: 600, cursor: 'pointer' }}>Retry</button>
+    </div>
+  )
   if (!event) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Event not found.</div>
   if (auth.currentUser?.uid !== event.directorId) {
     return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>You don&apos;t have access to this event.</div>
@@ -144,7 +166,7 @@ export default function EventOrders() {
   const btnPrimary = { padding: '8px 16px', background: '#1a1a2e', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }
   const box = { marginBottom: 24, padding: 24, ...cardGlass, borderRadius: 20 }
   const tableStyle = { width: '100%', borderCollapse: 'collapse', fontSize: 14 }
-  const thStyle = { padding: '10px 12px', textAlign: 'left', background: '#f0f0f0', borderBottom: '2px solid #ddd', fontWeight: 600 }
+  const thStyle = { padding: '10px 12px', textAlign: 'left', background: '#f0f0f0', color: '#333', borderBottom: '2px solid #ddd', fontWeight: 600 }
   const tdStyle = { padding: '10px 12px', borderBottom: '1px solid #eee' }
 
   return (
@@ -152,11 +174,11 @@ export default function EventOrders() {
       <style>{`
         @media print {
           .no-print { display: none !important; }
-          .print-orders, .print-orders * { background: #fff !important; color: #333 !important; }
+          .print-orders, .print-orders * { background: #fff !important; color: #333 !important; font-family: Arial, Helvetica, sans-serif !important; }
           .print-orders h1, .print-orders h2, .print-orders h3 { color: #1a1a2e !important; }
           .print-orders table th { background: #f0f0f0 !important; color: #333 !important; border-color: #999 !important; }
           .print-orders table td { color: #333 !important; border-color: #999 !important; }
-          body { background: #fff !important; }
+          body { background: #fff !important; font-family: Arial, Helvetica, sans-serif !important; }
         }
         @media (max-width: 640px) {
           .orders-nav { flex-direction: column; align-items: stretch; }
@@ -218,8 +240,8 @@ export default function EventOrders() {
       </div>
 
       <div className="print-orders">
-        <h1 style={{ margin: '0 0 8px 0', color: '#fff' }}>Orders — {event.name}</h1>
-        <p style={{ margin: 0, color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>Store purchases and contestant sign-ups</p>
+        <h1 style={{ margin: '0 0 8px 0', color: '#fff' }}>Orders & Revenue — {event.name}</h1>
+        <p style={{ margin: 0, color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>Store purchases, contestant sign-ups, and vote credits</p>
 
         {orders.length === 0 ? (
           <div style={{ ...box, textAlign: 'center', color: 'rgba(255,255,255,0.9)', padding: 32 }}>
@@ -244,8 +266,13 @@ export default function EventOrders() {
               <span style={{ color: '#fff', fontSize: 15 }}>
                 <strong>Sign-ups:</strong> {signupOrders.length} — {formatPrice(signupTotal)}
               </span>
+              {(voteCreditsTotal > 0 || event?.votingEnabled) && (
+                <span style={{ color: '#fff', fontSize: 15 }}>
+                  <strong>Vote credits:</strong> {voteCreditPayments.length} purchase{voteCreditPayments.length !== 1 ? 's' : ''} — {formatPrice(voteCreditsTotal)}
+                </span>
+              )}
               <span style={{ color: '#fff', fontSize: 15, fontWeight: 600 }}>
-                <strong>Total:</strong> {formatPrice(grandTotal)}
+                <strong>Total revenue:</strong> {formatPrice(grandTotal)}
               </span>
             </div>
 
@@ -343,7 +370,7 @@ export default function EventOrders() {
               </div>
             )}
 
-            {(storeOrders.length > 0 || signupOrders.length > 0) && (
+            {(storeOrders.length > 0 || signupOrders.length > 0 || voteCreditPayments.length > 0) && (
               <p style={{ margin: '0 0 24px 0', fontSize: 18, fontWeight: 600, color: '#fff' }}>Total revenue: {formatPrice(grandTotal)}</p>
             )}
           </>

@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { auth, db, functions, httpsCallable } from '../firebase'
 import { doc, getDoc } from 'firebase/firestore'
 import { cardGlass } from '../theme'
+import { useToast } from '../context/ToastContext'
 
 // Vote credit products (match Stripe product catalog)
 const VOTE_CREDIT_PRODUCTS = [
@@ -15,6 +16,7 @@ const VOTE_CREDIT_PRODUCTS = [
 
 export default function VoteCreditsStore() {
   const navigate = useNavigate()
+  const { showToast } = useToast()
   const [searchParams] = useSearchParams()
   const returnTo = searchParams.get('returnTo')
   const [cart, setCart] = useState([]) // [{ productId, name, credits, priceCents, qty }]
@@ -158,12 +160,6 @@ export default function VoteCreditsStore() {
     fontWeight: 600,
   }
 
-  async function refreshBalance() {
-    if (!auth.currentUser?.uid) return
-    const snap = await getDoc(doc(db, 'users', auth.currentUser.uid))
-    if (snap.exists) setVoteCredits(snap.data().voteCredits || 0)
-  }
-
   async function syncPurchase() {
     if (!auth.currentUser?.uid) return
     setReconciling(true)
@@ -174,7 +170,7 @@ export default function VoteCreditsStore() {
       await refreshBalance()
       const added = data?.creditsAdded ?? 0
       if (added > 0) {
-        setMessage(`Added ${added} credits from your recent purchase.`)
+        showToast(`Added ${added} credits from your recent purchase.`)
       } else {
         setMessage(data?.message || 'No unprocessed purchases found. If you just paid, wait a moment and try again.')
       }

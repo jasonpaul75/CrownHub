@@ -70,6 +70,7 @@ export default function DirectorLayout({ userDoc }) {
     (userDoc?.directorAccess === 'paid_one_time' && eventsCount <= 1)
 
   const canCreate =
+    userDoc?.directorAccess === 'free' ||
     userDoc?.directorAccess === 'paid' ||
     (userDoc?.directorAccess === 'paid_one_time' && eventsCount < 1)
 

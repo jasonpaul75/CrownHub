@@ -1,12 +1,17 @@
-import { useState, useEffect, useRef } from 'react'
+import { useContext, useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
+import { EventDetailContext } from '../EventDetailContext'
 import {
   doc, getDoc, collection, addDoc, getDocs, deleteDoc,
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { auth, db, storage } from '../firebase'
 import { useDirectorContext } from '../DirectorContext'
+import { useToast } from '../context/ToastContext'
 import { DirectorUpgradePrompt } from './DirectorPaywall'
+import SkeletonLoader from '../components/SkeletonLoader'
+import ConfirmDialog from '../components/ConfirmDialog'
+import EmptyState from '../components/EmptyState'
 import { cardGlass, gold, goldLight, goldDark, fontSerif } from '../theme'
 
 export default function EventSocial() {
@@ -18,43 +23,51 @@ export default function EventSocial() {
   const [directorUsername, setDirectorUsername] = useState(null)
   const [directorPhotoUrl, setDirectorPhotoUrl] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [postForm, setPostForm] = useState({ text: '', photoUrl: '', photoFile: null })
   const [showCreatePost, setShowCreatePost] = useState(false)
   const [posting, setPosting] = useState(false)
   const [message, setMessage] = useState('')
+  const [postToRemove, setPostToRemove] = useState(null)
   const fileInputRef = useRef(null)
-
+  const { showToast } = useToast()
+  const ctx = useContext(EventDetailContext)
+  const setDirty = ctx?.setDirty
   useEffect(() => {
+    const hasPost = (postForm?.text || '').trim().length > 0
+    setDirty?.(hasPost)
+  }, [postForm?.text, setDirty])
+
+  const load = useCallback(async () => {
     if (!eventId) return
-    async function load() {
-      try {
-        const eventSnap = await getDoc(doc(db, 'events', eventId))
-        if (!eventSnap.exists()) {
-          setEvent(null)
-          setLoading(false)
-          return
-        }
-        setEvent({ id: eventSnap.id, ...eventSnap.data() })
-
-        const directorId = eventSnap.data().directorId
-        if (directorId) {
-          const directorSnap = await getDoc(doc(db, 'users', directorId))
-          const data = directorSnap.exists() ? directorSnap.data() : {}
-          setDirectorUsername(data.username || null)
-          setDirectorPhotoUrl(data.photoUrl || null)
-        }
-
-        const postsSnap = await getDocs(collection(db, 'events', eventId, 'posts'))
-        const list = postsSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
-        list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
-        setPosts(list)
-      } catch (e) {
-        setMessage(e.message || 'Could not load.')
+    setLoadError('')
+    try {
+      const eventSnap = await getDoc(doc(db, 'events', eventId))
+      if (!eventSnap.exists()) {
+        setEvent(null)
+        setLoading(false)
+        return
       }
-      setLoading(false)
+      setEvent({ id: eventSnap.id, ...eventSnap.data() })
+
+      const directorId = eventSnap.data().directorId
+      if (directorId) {
+        const directorSnap = await getDoc(doc(db, 'users', directorId))
+        const data = directorSnap.exists() ? directorSnap.data() : {}
+        setDirectorUsername(data.username || null)
+        setDirectorPhotoUrl(data.photoUrl || null)
+      }
+
+      const postsSnap = await getDocs(collection(db, 'events', eventId, 'posts'))
+      const list = postsSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+      setPosts(list)
+    } catch (e) {
+      setLoadError(e.message || 'Could not load.')
     }
-    load()
+    setLoading(false)
   }, [eventId])
+  useEffect(() => { load() }, [load])
 
   async function uploadPhoto(file) {
     const ext = file.name.split('.').pop() || 'jpg'
@@ -106,7 +119,7 @@ export default function EventSocial() {
       list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
       setPosts(list)
       setShowCreatePost(false)
-      setMessage('Post published! Users will see it when the user portal is generated.')
+      showToast('Post published! Users will see it when the user portal is generated.')
     } catch (err) {
       setMessage(err.message || 'Could not post.')
     }
@@ -117,9 +130,11 @@ export default function EventSocial() {
     try {
       await deleteDoc(doc(db, 'events', eventId, 'posts', postId))
       setPosts((prev) => prev.filter((p) => p.id !== postId))
-      setMessage('Post removed.')
+      showToast('Post removed.')
     } catch (err) {
       setMessage(err.message || 'Could not remove post.')
+    } finally {
+      setPostToRemove(null)
     }
   }
 
@@ -152,7 +167,54 @@ export default function EventSocial() {
     whiteSpace: 'nowrap',
   }
 
-  if (loading) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Loading…</div>
+  if (loadError && !event) {
+    return (
+      <div style={{ padding: 24, maxWidth: 480, margin: '0 auto', textAlign: 'center', color: '#fff' }}>
+        <p style={{ margin: '0 0 16px', color: 'rgba(255,180,180,0.95)' }}>{loadError}</p>
+        <button onClick={() => { setLoading(true); load(); }} style={{ padding: '10px 24px', background: 'var(--ch-gold)', color: '#1a1428', border: 'none', borderRadius: 10, fontWeight: 600, cursor: 'pointer' }}>Retry</button>
+      </div>
+    )
+  }
+  if (loadError && !event) {
+    return (
+      <div style={{ padding: 24, maxWidth: 480, margin: '0 auto', textAlign: 'center', color: '#fff' }}>
+        <p style={{ margin: '0 0 16px', color: 'rgba(255,200,200,0.95)' }}>{loadError}</p>
+        <button onClick={() => { setLoading(true); load(); }} style={{ padding: '10px 24px', background: goldLight, color: '#1a1428', border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 600 }}>
+          Retry
+        </button>
+      </div>
+    )
+  }
+  if (loadError && !event) {
+    return (
+      <div style={{ padding: 24, maxWidth: 480, margin: '0 auto', textAlign: 'center', color: '#fff' }}>
+        <p style={{ margin: '0 0 16px', color: 'rgba(255,200,200,0.95)' }}>{loadError}</p>
+        <button onClick={() => { setLoading(true); load(); }} style={{ padding: '10px 24px', background: goldLight, color: '#1a1428', border: 'none', borderRadius: 10, cursor: 'pointer', fontWeight: 600 }}>
+          Retry
+        </button>
+      </div>
+    )
+  }
+  if (loading) return (
+    <div style={{ padding: 24, maxWidth: 1100, margin: '0 auto' }}>
+      <div style={{ display: 'flex', gap: 32 }}>
+        <div style={{ flex: '0 0 220px' }}>
+          <div style={{ ...cardStyle, padding: 24, borderRadius: 20 }}>
+            <div className="ch-skeleton" style={{ width: 80, height: 80, borderRadius: '50%', margin: '0 auto 16px' }} />
+            <SkeletonLoader variant="list" lines={2} />
+          </div>
+        </div>
+        <div style={{ flex: 1 }}>
+          <div style={{ ...cardStyle, padding: 24, borderRadius: 20 }}>
+            <SkeletonLoader variant="list" lines={4} />
+            <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {[1, 2, 3].map((i) => <div key={i} className="ch-skeleton" style={{ height: 100, borderRadius: 12 }} />)}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
   if (!event) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Event not found.</div>
 
   const isOwner = auth.currentUser?.uid === event.directorId
@@ -303,9 +365,11 @@ export default function EventSocial() {
           {/* Posts feed - matches UserProfile post cards */}
           {posts.length === 0 ? (
             <div style={{ ...cardStyle, padding: 24 }}>
-              <p style={{ margin: 0, color: 'rgba(255,255,255,0.9)' }}>
-                No posts yet. Create one above to share updates with attendees.
-              </p>
+              <EmptyState
+                title="No posts yet"
+                message="Create one above to share updates with attendees."
+                icon="post"
+              />
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -325,7 +389,7 @@ export default function EventSocial() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => removePost(post.id)}
+                      onClick={() => setPostToRemove(post)}
                       style={{ padding: '6px 12px', background: 'rgba(200,80,80,0.4)', color: '#ff9c9c', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8, cursor: 'pointer', fontSize: 13 }}
                     >
                       Remove
@@ -354,6 +418,15 @@ export default function EventSocial() {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={!!postToRemove}
+        title="Remove post?"
+        message="This post will be permanently removed."
+        confirmLabel="Remove"
+        onConfirm={() => postToRemove && removePost(postToRemove.id)}
+        onCancel={() => setPostToRemove(null)}
+      />
     </div>
   )
 }

@@ -4,6 +4,8 @@ import { collection, query, where, getDocs } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import { signOut } from 'firebase/auth'
 import JudgeDimControl from '../components/JudgeDimControl'
+import SkeletonLoader from '../components/SkeletonLoader'
+import { cardGlass } from '../theme'
 
 export default function Judge() {
   const navigate = useNavigate()
@@ -49,7 +51,13 @@ export default function Judge() {
   if (loading) return (
     <div style={pageWrapper}>
       <div style={bgLayer} />
-      <div style={{ ...contentStyle }}>Loading…</div>
+      <div style={contentStyle}>
+        <h1>Crown Hub — Judge</h1>
+        <SkeletonLoader variant="event-card" />
+        <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {[1, 2, 3].map((i) => <div key={i} className="ch-skeleton" style={{ height: 72, borderRadius: 16 }} />)}
+        </div>
+      </div>
       <JudgeDimControl />
     </div>
   )
@@ -62,7 +70,14 @@ export default function Judge() {
       <p style={{ marginBottom: 24 }}>Your assigned events. Click an event to enter scores.</p>
 
       {events.length === 0 ? (
-        <p>No events assigned yet. Directors add judges in the event settings.</p>
+        <div style={{ padding: 32, textAlign: 'center', ...cardGlass, borderRadius: 20, maxWidth: 400, margin: '0 auto' }}>
+          <p style={{ margin: '0 0 16px 0', fontSize: 16, color: 'rgba(255,255,255,0.9)' }}>
+            No events assigned yet.
+          </p>
+          <p style={{ margin: 0, fontSize: 14, color: 'rgba(255,255,255,0.75)' }}>
+            Directors add judges in the event settings (Judging Setup). Ask the event director to add your email as a judge.
+          </p>
+        </div>
       ) : (
         <ul style={{ listStyle: 'none', padding: 0 }}>
           {events.map((ev) => (

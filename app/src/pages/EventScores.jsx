@@ -1,11 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { doc, getDoc, collection, getDocs, setDoc, deleteDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import { signOut } from 'firebase/auth'
 import { useDirectorContext } from '../DirectorContext'
 import { DirectorUpgradePrompt } from './DirectorPaywall'
+import SkeletonLoader from '../components/SkeletonLoader'
+import { cardGlass } from '../theme'
+import { logDirectorAction } from '../lib/auditLog'
 import { computeAreaScoreTotal } from '../criteriaUtils'
+import { computeAreaAggregate } from '../scoringUtils'
 
 export default function EventScores() {
   const { eventId } = useParams()
@@ -23,59 +27,81 @@ export default function EventScores() {
   const [deductions, setDeductions] = useState({}) // { contestantId_areaId: { deduction, comment } }
   const [recomputing, setRecomputing] = useState(false)
   const [recomputeMessage, setRecomputeMessage] = useState('')
+  const [loadError, setLoadError] = useState('')
 
-  useEffect(() => {
+  const loadData = useCallback(async () => {
     if (!eventId) return
-    async function load() {
-      try {
-        const [eventSnap, contestantsSnap, areasSnap, resultsSnap, deductionsSnap, divisionsSnap, supremeSnap, judgesSnap] = await Promise.all([
-          getDoc(doc(db, 'events', eventId)),
-          getDocs(collection(db, 'events', eventId, 'contestants')),
-          getDocs(collection(db, 'events', eventId, 'areas')),
-          getDocs(collection(db, 'events', eventId, 'areaResults')),
-          getDocs(collection(db, 'events', eventId, 'deductions')),
-          getDocs(collection(db, 'events', eventId, 'divisions')),
-          getDocs(collection(db, 'events', eventId, 'supremeDivisions')),
-          getDocs(collection(db, 'events', eventId, 'judges')),
-        ])
-        if (eventSnap.exists()) setEvent({ id: eventSnap.id, ...eventSnap.data() })
-        setContestants(contestantsSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
-        setAreas(areasSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
-        setAreaResults(resultsSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
-        setDivisions(divisionsSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
-        setSupremeDivisions(supremeSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
-        setJudges(judgesSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
-        const dedMap = {}
-        deductionsSnap.docs.forEach((d) => {
-          const data = d.data()
-          dedMap[`${data.contestantId}_${data.areaId}`] = { deduction: data.deduction ?? 0, comment: data.comment || '' }
-        })
-        setDeductions(dedMap)
-      } catch (e) {
-        console.error(e)
-      }
-      setLoading(false)
+    setLoadError('')
+    setLoading(true)
+    try {
+      const [eventSnap, contestantsSnap, areasSnap, resultsSnap, deductionsSnap, divisionsSnap, supremeSnap, judgesSnap] = await Promise.all([
+        getDoc(doc(db, 'events', eventId)),
+        getDocs(collection(db, 'events', eventId, 'contestants')),
+        getDocs(collection(db, 'events', eventId, 'areas')),
+        getDocs(collection(db, 'events', eventId, 'areaResults')),
+        getDocs(collection(db, 'events', eventId, 'deductions')),
+        getDocs(collection(db, 'events', eventId, 'divisions')),
+        getDocs(collection(db, 'events', eventId, 'supremeDivisions')),
+        getDocs(collection(db, 'events', eventId, 'judges')),
+      ])
+      if (eventSnap.exists()) setEvent({ id: eventSnap.id, ...eventSnap.data() })
+      else setEvent(null)
+      setContestants(contestantsSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      setAreas(areasSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      setAreaResults(resultsSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      setDivisions(divisionsSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      setSupremeDivisions(supremeSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      setJudges(judgesSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      const dedMap = {}
+      deductionsSnap.docs.forEach((d) => {
+        const data = d.data()
+        dedMap[`${data.contestantId}_${data.areaId}`] = { deduction: data.deduction ?? 0, comment: data.comment || '' }
+      })
+      setDeductions(dedMap)
+    } catch (e) {
+      console.error(e)
+      setLoadError(e?.message || 'Could not load scores and event data.')
     }
-    load()
+    setLoading(false)
   }, [eventId])
 
-  if (loading) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Loading…</div>
+  useEffect(() => {
+    loadData()
+  }, [loadData])
+
+  const box = { marginBottom: 24, padding: 24, ...cardGlass, borderRadius: 20 }
+  if (loading) return (
+    <div style={{ padding: 24, maxWidth: 800, margin: '0 auto' }}>
+      <div style={box}>
+        <SkeletonLoader variant="list" lines={4} />
+        <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {[1, 2, 3, 4, 5].map((i) => <div key={i} className="ch-skeleton" style={{ height: 48, borderRadius: 12 }} />)}
+        </div>
+      </div>
+    </div>
+  )
+  if (loadError) {
+    return (
+      <div style={{ padding: 24, maxWidth: 560, margin: '0 auto', textAlign: 'center', color: '#fff' }}>
+        <p style={{ color: 'rgba(255,200,200,0.95)', marginBottom: 16 }}>{loadError}</p>
+        <button
+          type="button"
+          onClick={() => loadData()}
+          style={{ padding: '10px 24px', background: 'var(--ch-gold, #c9a227)', color: '#1a1428', border: 'none', borderRadius: 10, fontWeight: 600, cursor: 'pointer' }}
+        >
+          Retry
+        </button>
+      </div>
+    )
+  }
   if (!event) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Event not found.</div>
   if (auth.currentUser?.uid !== event.directorId) {
     return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>You don&apos;t have access to this event.</div>
   }
   if (!hasEventAccess) return <DirectorUpgradePrompt />
 
-  const areaIds = new Set(areas.map((a) => a.id))
-  const judgeIds = [...new Set(areaResults.map((r) => r.judgeId))]
-  const judgesWithAllAreas = judgeIds.filter((jid) => {
-    const submittedAreas = new Set(areaResults.filter((r) => r.judgeId === jid).map((r) => r.areaId))
-    return areaIds.size > 0 && [...areaIds].every((aid) => submittedAreas.has(aid))
-  })
-
   // Mandatory vs optional areas
   const mandatoryAreas = areas.filter((a) => a.mandatory !== false)
-  const optionalAreas = areas.filter((a) => a.mandatory === false)
 
   const judgeById = Object.fromEntries(judges.map((j) => [j.id, j]))
   const getJudgeWeight = (jid) => {
@@ -84,56 +110,40 @@ export default function EventScores() {
     return Number.isFinite(w) && w > 0 ? w : 1
   }
 
-  // Overall: weighted combination of MANDATORY areas and judges, with deductions
+  const normMode = event?.scoringNormalization || 'none'
   const totalWeight = mandatoryAreas.reduce((s, a) => s + (parseFloat(a.weight) || 1 / Math.max(mandatoryAreas.length, 1)), 0) || 1
-  const contestantTotals = {}
-  for (const c of contestants) contestantTotals[c.id] = { name: c.name, number: c.number, weightedSum: 0 }
-  for (const jid of judgesWithAllAreas) {
-    const jw = getJudgeWeight(jid)
-    for (const area of mandatoryAreas) {
-      const res = areaResults.find((r) => r.judgeId === jid && r.areaId === area.id)
-      const aw = (parseFloat(area.weight) || 1 / Math.max(mandatoryAreas.length, 1)) / totalWeight
-      if (res?.rankings) {
-        for (const r of res.rankings) {
-          if (contestantTotals[r.contestantId]) {
-            const ded = deductions[`${r.contestantId}_${area.id}`]?.deduction ?? 0
-            contestantTotals[r.contestantId].weightedSum += jw * aw * Math.max(0, r.totalScore - ded)
-          }
-        }
-      }
-    }
-  }
 
-  const overallList = Object.entries(contestantTotals)
-    .filter(([, v]) => v.weightedSum > 0)
-    .map(([cid, v]) => ({ contestantId: cid, ...v, total: v.weightedSum }))
-    .sort((a, b) => b.total - a.total)
-
-  // Per-area results: for each area, weighted aggregate across judges, subtract deductions, rank
+  // Per-area results: compute aggregate with optional normalization, subtract deductions, rank
   const areaLists = areas.map((area) => {
     const resultsForArea = areaResults.filter((r) => r.areaId === area.id)
     if (resultsForArea.length === 0) return { area, list: [] }
-    const byContestant = {}
-    for (const res of resultsForArea) {
-      const jw = getJudgeWeight(res.judgeId)
-      for (const r of res.rankings || []) {
-        if (!byContestant[r.contestantId]) byContestant[r.contestantId] = { name: r.contestantName, number: r.contestantNumber, weightedSum: 0 }
-        byContestant[r.contestantId].weightedSum += jw * r.totalScore
-      }
-    }
+    const byContestant = computeAreaAggregate(resultsForArea, getJudgeWeight, normMode)
     const dedKey = (cid) => `${cid}_${area.id}`
     const list = Object.entries(byContestant)
-      .filter(([, v]) => v.weightedSum > 0)
+      .filter(([, v]) => (v.weightedSum ?? 0) > 0)
       .map(([cid, v]) => {
         const ded = deductions[dedKey(cid)]?.deduction ?? 0
-        return { contestantId: cid, ...v, total: Math.max(0, v.weightedSum - ded) }
+        return { contestantId: cid, ...v, total: Math.max(0, (v.weightedSum ?? 0) - ded) }
       })
       .sort((a, b) => b.total - a.total)
     return { area, list }
   })
 
   const mandatoryAreaLists = areaLists.filter(({ area }) => area.mandatory !== false)
-  const optionalAreaLists = areaLists.filter(({ area }) => area.mandatory === false)
+
+  // Overall: weighted combination of mandatory area scores (uses normalized aggregates)
+  const contestantTotals = {}
+  for (const c of contestants) contestantTotals[c.id] = { name: c.name, number: c.number, weightedSum: 0 }
+  for (const { area, list } of mandatoryAreaLists) {
+    const aw = (parseFloat(area.weight) || 1 / Math.max(mandatoryAreas.length, 1)) / totalWeight
+    for (const item of list) {
+      if (contestantTotals[item.contestantId]) contestantTotals[item.contestantId].weightedSum += aw * item.total
+    }
+  }
+  const overallList = Object.entries(contestantTotals)
+    .filter(([, v]) => v.weightedSum > 0)
+    .map(([cid, v]) => ({ contestantId: cid, ...v, total: v.weightedSum }))
+    .sort((a, b) => b.total - a.total)
 
   // Division groups: when divisions exist, show results per division; otherwise show all together
   const contestantIdsByDivision = {}
@@ -153,7 +163,7 @@ export default function EventScores() {
         ]
       : [{ id: '_all', name: null }]
 
-  // Supreme divisions: contestants with supreme=true whose divisionId is in the supreme's divisionIds
+  // Supreme divisions: combine mandatory area scores for eligible contestants
   const supremeDivisionResults = [...(supremeDivisions || [])].sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).map((sd) => {
     const divisionIdSet = new Set(sd.divisionIds || [])
     const eligibleIds = new Set(
@@ -167,19 +177,11 @@ export default function EventScores() {
       const c = contestants.find((x) => x.id === cid)
       if (c) byCont[cid] = { name: c.name, number: c.number, weightedSum: 0 }
     }
-    for (const jid of judgesWithAllAreas) {
-      const jw = getJudgeWeight(jid)
-      for (const area of mandatoryAreas) {
-        const res = areaResults.find((r) => r.judgeId === jid && r.areaId === area.id)
-        const aw = (parseFloat(area.weight) || 1 / Math.max(mandatoryAreas.length, 1)) / totalWeight
-        if (res?.rankings) {
-          for (const r of res.rankings) {
-            if (!eligibleIds.has(r.contestantId)) continue
-            if (byCont[r.contestantId]) {
-              const ded = deductions[`${r.contestantId}_${area.id}`]?.deduction ?? 0
-              byCont[r.contestantId].weightedSum += jw * aw * Math.max(0, r.totalScore - ded)
-            }
-          }
+    for (const { area, list } of mandatoryAreaLists) {
+      const aw = (parseFloat(area.weight) || 1 / Math.max(mandatoryAreas.length, 1)) / totalWeight
+      for (const item of list) {
+        if (eligibleIds.has(item.contestantId) && byCont[item.contestantId]) {
+          byCont[item.contestantId].weightedSum += aw * item.total
         }
       }
     }
@@ -262,9 +264,10 @@ export default function EventScores() {
 
       const newSnap = await getDocs(collection(db, 'events', eventId, 'areaResults'))
       setAreaResults(newSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
-      setRecomputeMessage(`Recomputed ${toWrite.length} area result(s) from raw scores.`)
+      await logDirectorAction(eventId, 'recompute_results', { areaCount: toWrite.length })
+      setRecomputeMessage(`Refreshed ${toWrite.length} area result(s) from raw scores.`)
     } catch (err) {
-      setRecomputeMessage(err.message || 'Could not recompute.')
+      setRecomputeMessage(err.message || 'Could not refresh.')
     }
     setRecomputing(false)
   }
@@ -276,10 +279,11 @@ export default function EventScores() {
       <style>{`
         @media print {
           .no-print { display: none !important; }
-          .print-results { background: #fff !important; color: #333 !important; }
-          .print-results h1, .print-results h2, .print-results h3, .print-results h4 { color: #1a1a2e !important; }
-          .print-results p { color: #555 !important; }
-          body { background: #fff !important; }
+          .print-results { background: #fff !important; color: #333 !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .print-results h1, .print-results h2, .print-results h3, .print-results h4, .print-results h5 { color: #1a1a2e !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .print-results p, .print-results li, .print-results td, .print-results th, .print-results span { color: #333 !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .print-results table { font-family: Arial, Helvetica, sans-serif !important; }
+          body { background: #fff !important; font-family: Arial, Helvetica, sans-serif !important; }
         }
       `}</style>
 
@@ -325,16 +329,22 @@ export default function EventScores() {
                 Print contestant score sheets
               </button>
               <button
+                onClick={() => navigate(`/director/event/${eventId}/scores/audit`)}
+                style={{ ...btnSecondary, padding: 'clamp(18px, 4vw, 24px) clamp(16px, 4vw, 24px)', fontSize: 'clamp(14px, 2.5vw, 16px)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                Audit trail
+              </button>
+              <button
                 onClick={recomputeAreaResults}
                 disabled={recomputing}
                 style={{ ...btnSecondary, padding: 'clamp(18px, 4vw, 24px) clamp(16px, 4vw, 24px)', fontSize: 'clamp(14px, 2.5vw, 16px)', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: recomputing ? 0.7 : 1 }}
-                title="Rebuild area results from raw scores using the sum-of-criteria formula"
+                title="Update displayed results from raw scores"
               >
-                {recomputing ? 'Recomputing…' : 'Recompute area results'}
+                {recomputing ? 'Refreshing…' : 'Refresh area results'}
               </button>
             </div>
             <span style={{ fontSize: 14, color: 'rgba(255,255,255,0.9)', display: 'block', marginBottom: 8 }}>
-              Judges matrix: each contestant&apos;s total score by judge and area. Raw data: every score by judge, area, and contestant. Recompute: rebuild results from raw scores.
+              Judges matrix: each contestant&apos;s total score by judge and area. Raw data: every score by judge, area, and contestant. Refresh: update displayed results from raw scores.
             </span>
           </div>
           {recomputeMessage && (

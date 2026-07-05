@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { collection, getDocs, doc, getDoc } from 'firebase/firestore'
+import { collection, getDocs } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import { cardGlass, goldLight } from '../theme'
 
@@ -63,7 +63,8 @@ export default function PageantDatabase() {
     return { upcoming: up, past: pa }
   }, [events])
 
-  const filterBySearch = (list) => {
+  const displayedEvents = useMemo(() => {
+    const list = activeTab === 'upcoming' ? upcoming : past
     if (searchWords.length === 0) return list
     return list.filter((ev) => {
       const director = users[ev.directorId]
@@ -71,11 +72,6 @@ export default function PageantDatabase() {
       const searchable = [ev.name || '', ev.location || '', ev.date || '', directorName].join(' ').toLowerCase()
       return searchWords.some((word) => searchable.includes(word))
     })
-  }
-
-  const displayedEvents = useMemo(() => {
-    const list = activeTab === 'upcoming' ? upcoming : past
-    return filterBySearch(list)
   }, [activeTab, upcoming, past, searchWords, users])
 
   const boxStyle = {
@@ -169,7 +165,6 @@ export default function PageantDatabase() {
           borderRadius: 12,
           background: 'rgba(0,0,0,0.2)',
           color: '#fff',
-          outline: 'none',
           boxSizing: 'border-box',
           marginBottom: 24,
         }}

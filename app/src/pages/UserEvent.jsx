@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { doc, getDoc, getDocs, collection } from 'firebase/firestore'
+import { doc, getDoc, getDocs, collection, onSnapshot } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import { signOut } from 'firebase/auth'
 import { cardGlass } from '../theme'
@@ -12,11 +12,8 @@ export default function UserEvent() {
   const [event, setEvent] = useState(null)
   const [posts, setPosts] = useState([])
   const [contestants, setContestants] = useState([])
-  const [areas, setAreas] = useState([])
   const [leaderboard, setLeaderboard] = useState([])
   const [loading, setLoading] = useState(true)
-  const [isFollowing, setIsFollowing] = useState(false)
-  const [followLoading, setFollowLoading] = useState(false)
   const [myModeratorGroups, setMyModeratorGroups] = useState([])
 
   useEffect(() => {
@@ -31,11 +28,9 @@ export default function UserEvent() {
         }
         setEvent({ id: eventSnap.id, ...eventSnap.data() })
 
-        const [postsSnap, contestantsSnap, areasSnap, userVotesSnap, groupsSnap] = await Promise.all([
+        const [postsSnap, contestantsSnap, groupsSnap] = await Promise.all([
           getDocs(collection(db, 'events', eventId, 'posts')),
           getDocs(collection(db, 'events', eventId, 'contestants')),
-          getDocs(collection(db, 'events', eventId, 'areas')),
-          getDocs(collection(db, 'events', eventId, 'userVotes')),
           getDocs(collection(db, 'events', eventId, 'groups')),
         ])
 
@@ -53,28 +48,6 @@ export default function UserEvent() {
           return (a.name || '').localeCompare(b.name || '')
         })
         setContestants(contList)
-        setAreas(areasSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
-
-        const totals = {}
-        userVotesSnap.docs.forEach((d) => {
-          const data = d.data()
-          const votes = data.contestantVotes || {}
-          Object.entries(votes).forEach(([contestantId, count]) => {
-            const n = parseInt(count, 10) || 0
-            if (n > 0) totals[contestantId] = (totals[contestantId] || 0) + n
-          })
-        })
-        const contMap = Object.fromEntries(contList.map((c) => [c.id, c]))
-        const lb = Object.entries(totals)
-          .filter(([, v]) => v > 0)
-          .map(([cid, voteCount]) => ({
-            contestantId: cid,
-            name: contMap[cid]?.name,
-            number: contMap[cid]?.number,
-            voteCount,
-          }))
-          .sort((a, b) => b.voteCount - a.voteCount)
-        setLeaderboard(lb)
 
         const groups = groupsSnap.docs.map((d) => ({ id: d.id, ...d.data() }))
         const mine = groups.filter((g) => g.moderatorId === auth.currentUser?.uid)
@@ -86,6 +59,33 @@ export default function UserEvent() {
     }
     load()
   }, [eventId])
+
+  // Real-time leaderboard — subscribe to userVotes so leaderboard updates live when votes are cast
+  useEffect(() => {
+    if (!eventId || contestants.length === 0) return
+    const contMap = Object.fromEntries(contestants.map((c) => [c.id, c]))
+    const unsub = onSnapshot(collection(db, 'events', eventId, 'userVotes'), (snap) => {
+      const totals = {}
+      snap.docs.forEach((d) => {
+        const votes = d.data().contestantVotes || {}
+        Object.entries(votes).forEach(([contestantId, count]) => {
+          const n = parseInt(count, 10) || 0
+          if (n > 0) totals[contestantId] = (totals[contestantId] || 0) + n
+        })
+      })
+      const lb = Object.entries(totals)
+        .filter(([, v]) => v > 0)
+        .map(([cid, voteCount]) => ({
+          contestantId: cid,
+          name: contMap[cid]?.name,
+          number: contMap[cid]?.number,
+          voteCount,
+        }))
+        .sort((a, b) => b.voteCount - a.voteCount)
+      setLeaderboard(lb)
+    }, (err) => console.error('Leaderboard subscription error:', err))
+    return () => unsub()
+  }, [eventId, contestants])
 
   const box = {
     padding: 24,
@@ -160,7 +160,10 @@ export default function UserEvent() {
         </div>
       )}
 
-      <h2 style={{ marginBottom: 16, fontSize: 20, color: '#fff' }}>Audience leaderboard</h2>
+      <h2 style={{ marginBottom: 16, fontSize: 20, color: '#fff', display: 'flex', alignItems: 'center', gap: 8 }}>
+        Audience leaderboard
+        <span style={{ fontSize: 11, padding: '2px 8px', background: 'rgba(76,175,80,0.9)', color: '#fff', borderRadius: 999, fontWeight: 600, letterSpacing: 0.5 }} title="Updates in real time">LIVE</span>
+      </h2>
       <p style={{ fontSize: 14, color: '#fff', marginBottom: 16 }}>
         Ranked by votes cast. Most votes to fewest. Independent of official judging — directors see separate judge results.
       </p>
@@ -189,8 +192,16 @@ export default function UserEvent() {
           <ol style={{ margin: 0, paddingLeft: 20 }}>
             {leaderboard.map((r, i) => (
               <li key={r.contestantId} style={{ padding: '8px 0', borderBottom: i < leaderboard.length - 1 ? '1px solid rgba(255,255,255,0.15)' : 'none' }}>
-                <strong>#{i + 1}</strong> {r.name}
-                {r.number ? ` (#${r.number})` : ''} — <strong>{r.voteCount}</strong> votes
+                <strong>#{i + 1}</strong>{' '}
+                <button
+                  type="button"
+                  onClick={() => navigate(`/user/event/${eventId}/contestant/${r.contestantId}`)}
+                  style={{ background: 'none', border: 'none', color: '#e5c76b', cursor: 'pointer', padding: 0, fontWeight: 'inherit', textDecoration: 'underline', fontSize: 'inherit' }}
+                >
+                  {r.name}
+                  {r.number ? ` (#${r.number})` : ''}
+                </button>
+                {' '}— <strong>{r.voteCount}</strong> votes
               </li>
             ))}
           </ol>

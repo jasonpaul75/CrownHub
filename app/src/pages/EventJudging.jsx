@@ -1,8 +1,14 @@
 import { useContext, useState } from 'react'
 import { EventDetailContext } from '../EventDetailContext'
+import ConfirmDialog from '../components/ConfirmDialog'
+import PromptDialog from '../components/PromptDialog'
 
 export default function EventJudging() {
   const ctx = useContext(EventDetailContext)
+  const [judgeToRemove, setJudgeToRemove] = useState(null)
+  const [smsPrompt, setSmsPrompt] = useState(null) // { judgeId, judgeName }
+  const [expandedSection, setExpandedSection] = useState(null)
+
   if (!ctx) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>EventJudging must be used within EventDetailLayout.</div>
 
   const {
@@ -22,10 +28,13 @@ export default function EventJudging() {
     saveJudgePhotoUrl,
     uploadJudgePhoto,
     copyStationLink,
+    sendStationLinkSms,
     stationLinkCopied,
+    stationLinkSmsSent,
     stationLinkError,
     divisions,
     saveJudgeDivisions,
+    saveJudgeAreas,
     saveJudgeWeight,
     photoUrlEdit,
     setPhotoUrlEdit,
@@ -41,9 +50,13 @@ export default function EventJudging() {
     saveDeduction,
     loadDeductions,
     saving,
+    updateDoc,
+    doc,
+    db,
+    loadEvent,
+    showToast,
+    setMessage,
   } = ctx
-
-  const [expandedSection, setExpandedSection] = useState(null)
 
   const iconSize = 28
   const sectionCards = [
@@ -111,7 +124,7 @@ export default function EventJudging() {
                 padding: 'clamp(18px, 4vw, 24px) clamp(16px, 4vw, 24px)',
                 fontSize: 'clamp(14px, 2.5vw, 16px)',
                 fontWeight: 600,
-                color: '#fff',
+                color: isExpanded ? '#fff' : '#1a1428',
                 background: isExpanded ? 'var(--ch-gold-dark)' : 'var(--ch-gold-light)',
                 border: '2px solid var(--ch-gold-dark)',
                 borderRadius: 14,
@@ -157,6 +170,28 @@ export default function EventJudging() {
           </div>
           <button type="submit" disabled={saving} style={btnPrimary}>{saving ? 'Saving…' : 'Save range'}</button>
         </form>
+        <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid rgba(255,255,255,0.2)' }}>
+          <label style={{ display: 'block', marginBottom: 6, fontWeight: 600 }}>Score normalization (bias reduction)</label>
+          <select
+            value={event?.scoringNormalization || 'none'}
+            onChange={async (e) => {
+              setMessage('')
+              try {
+                await updateDoc(doc(db, 'events', eventId), { scoringNormalization: e.target.value })
+                loadEvent()
+                showToast('Normalization updated.')
+              } catch (err) {
+                setMessage(err.message || 'Could not update.')
+              }
+            }}
+            style={{ ...inputStyle, background: '#fff', color: '#333', maxWidth: 320 }}
+          >
+            <option value="none">None (raw weighted average)</option>
+            <option value="zscore">Z-Score (per judge, reduces harsh/lenient bias)</option>
+            <option value="drop_high_low">Drop High/Low (per contestant, removes outliers)</option>
+          </select>
+          <p style={{ margin: '8px 0 0 0', fontSize: 13, color: 'rgba(255,255,255,0.8)' }}>Optional fairness adjustments. Z-Score standardizes each judge&apos;s scores. Drop High/Low removes each contestant&apos;s highest and lowest judge score per area.</p>
+        </div>
       </div>
       )}
 
@@ -248,7 +283,14 @@ export default function EventJudging() {
                     <button type="button" onClick={() => copyStationLink(j.id)} style={{ padding: '6px 12px', fontSize: 14, background: '#1e40af', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer' }}>
                       {stationLinkCopied === j.id ? 'Copied!' : 'Copy station link'}
                     </button>
-                    <button type="button" onClick={() => removeJudge(j.id)} style={btnDanger}>Remove</button>
+                    <button
+                      type="button"
+                      onClick={() => setSmsPrompt({ judgeId: j.id, judgeName: j.name })}
+                      style={{ padding: '6px 12px', fontSize: 14, background: '#15803d', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer' }}
+                    >
+                      {stationLinkSmsSent === j.id ? 'Sent!' : 'Send via SMS'}
+                    </button>
+                    <button type="button" onClick={() => setJudgeToRemove(j)} style={btnDanger}>Remove</button>
                   </div>
                 </div>
                 <div style={{ paddingTop: 8, borderTop: '1px solid #eee', fontSize: 14, display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -294,6 +336,35 @@ export default function EventJudging() {
                             }}
                           />
                           {d.name}
+                        </label>
+                      )
+                    })}
+                  </span>
+                )}
+                {areas?.length > 0 && (
+                  <span style={{ display: 'block', marginTop: 8 }}>
+                    <strong>Areas:</strong>{' '}
+                    {[...areas].sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).map((a) => {
+                      const cur = j.areaIds
+                      const inList = !cur || cur.length === 0 || (Array.isArray(cur) && cur.includes(a.id))
+                      return (
+                        <label key={a.id} style={{ marginRight: 12, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={inList}
+                            onChange={(e) => {
+                              const base = Array.isArray(j.areaIds) && j.areaIds.length > 0 ? j.areaIds : areas.map((x) => x.id)
+                              const next = [...base]
+                              if (e.target.checked) {
+                                if (!next.includes(a.id)) next.push(a.id)
+                              } else {
+                                const i = next.indexOf(a.id)
+                                if (i >= 0) next.splice(i, 1)
+                              }
+                              saveJudgeAreas(j.id, next)
+                            }}
+                          />
+                          {a.name}
                         </label>
                       )
                     })}
@@ -426,6 +497,26 @@ export default function EventJudging() {
         )}
       </div>
       )}
+      <ConfirmDialog
+        open={!!judgeToRemove}
+        title="Remove judge?"
+        message={judgeToRemove ? `Remove ${judgeToRemove.name || 'this judge'}? This cannot be undone.` : ''}
+        confirmLabel="Remove"
+        onConfirm={() => judgeToRemove && removeJudge(judgeToRemove.id)}
+        onCancel={() => setJudgeToRemove(null)}
+      />
+      <PromptDialog
+        open={!!smsPrompt}
+        title="Send station link via SMS"
+        message={smsPrompt ? `Enter the phone number for ${smsPrompt.judgeName || 'this judge'} (include country code, e.g. +15551234567 or 5551234567):` : ''}
+        placeholder="Phone number"
+        confirmLabel="Send SMS"
+        onConfirm={(phone) => {
+          if (smsPrompt && sendStationLinkSms) sendStationLinkSms(smsPrompt.judgeId, phone)
+          setSmsPrompt(null)
+        }}
+        onCancel={() => setSmsPrompt(null)}
+      />
     </div>
   )
 }

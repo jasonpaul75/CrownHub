@@ -5,6 +5,9 @@ import {
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { auth, db, storage } from '../firebase'
+import { useToast } from '../context/ToastContext'
+import SkeletonLoader from '../components/SkeletonLoader'
+import ConfirmDialog from '../components/ConfirmDialog'
 import { cardGlass, gold, goldLight, goldDark, fontSerif } from '../theme'
 
 function MyEventsTab({ directorId, navigate, cardStyle }) {
@@ -23,7 +26,16 @@ function MyEventsTab({ directorId, navigate, cardStyle }) {
       .catch(() => setEvents([]))
       .finally(() => setLoading(false))
   }, [directorId])
-  if (loading) return <div style={{ padding: 24, textAlign: 'center', color: 'rgba(255,255,255,0.8)' }}>Loading…</div>
+  if (loading) return (
+    <div style={{ padding: 24 }}>
+      <div style={{ ...cardStyle, padding: 20, borderRadius: 16 }}>
+        <SkeletonLoader variant="list" lines={3} />
+        <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {[1, 2, 3].map((i) => <div key={i} className="ch-skeleton" style={{ height: 56, borderRadius: 12 }} />)}
+        </div>
+      </div>
+    </div>
+  )
   if (events.length === 0) return <p style={{ margin: 0, color: 'rgba(255,255,255,0.9)' }}>No events yet.</p>
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -59,7 +71,9 @@ export default function DirectorProfile() {
   const [posting, setPosting] = useState(false)
   const [message, setMessage] = useState('')
   const [followersCount, setFollowersCount] = useState(0)
+  const [postToRemove, setPostToRemove] = useState(null)
   const fileInputRef = useRef(null)
+  const { showToast } = useToast()
 
   useEffect(() => {
     if (!directorId) return
@@ -72,7 +86,7 @@ export default function DirectorProfile() {
           return
         }
         const pData = { id: userSnap.id, ...userSnap.data() }
-        if (pData.directorAccess !== 'paid') {
+        if (pData.directorAccess !== 'paid' && pData.directorAccess !== 'free') {
           setProfile({ ...pData, _notSubscriber: true })
           setLoading(false)
           return
@@ -168,7 +182,7 @@ export default function DirectorProfile() {
       })
       setPostForm({ text: '', photoUrl: '', photoFile: null })
       setShowCreatePost(false)
-      setMessage('Post published!')
+      showToast('Post published!')
     } catch (err) {
       setMessage(err.message || 'Could not post.')
     }
@@ -176,14 +190,29 @@ export default function DirectorProfile() {
   }
 
   async function removePost(post) {
-    if (!post._ref || !isOwner) return
+    if (!isOwner) return
+    const postRef = post._ref ?? (post.isUserPost
+      ? doc(db, 'users', directorId, 'posts', post.id)
+      : post.eventId
+        ? doc(db, 'events', post.eventId, 'posts', post.id)
+        : null)
+    if (!postRef) return
     try {
-      await deleteDoc(post._ref)
-      setPosts((prev) => prev.filter((p) => p._ref?.path !== post._ref?.path))
-      setMessage('Post removed.')
+      await deleteDoc(postRef)
+      setPosts((prev) => prev.filter((p) => {
+        const pRef = p._ref ?? (p.isUserPost ? doc(db, 'users', directorId, 'posts', p.id) : p.eventId ? doc(db, 'events', p.eventId, 'posts', p.id) : null)
+        return pRef?.path !== postRef?.path
+      }))
+      showToast('Post removed.')
     } catch (err) {
       setMessage(err.message || 'Could not remove.')
+    } finally {
+      setPostToRemove(null)
     }
+  }
+
+  function requestRemovePost(post) {
+    setPostToRemove(post)
   }
 
   function handleMediaChange(e) {
@@ -215,7 +244,19 @@ export default function DirectorProfile() {
     whiteSpace: 'nowrap',
   }
 
-  if (loading) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Loading…</div>
+  if (loading) return (
+    <div style={{ padding: 24, maxWidth: 1100, margin: '0 auto' }}>
+      <div style={{ ...cardStyle, padding: 24, marginBottom: 24, borderRadius: 20 }}>
+        <div style={{ display: 'flex', gap: 16, alignItems: 'center', marginBottom: 24 }}>
+          <div className="ch-skeleton" style={{ width: 80, height: 80, borderRadius: '50%' }} />
+          <div style={{ flex: 1 }}>
+            <SkeletonLoader variant="list" lines={2} />
+          </div>
+        </div>
+        <SkeletonLoader variant="list" lines={4} />
+      </div>
+    </div>
+  )
   if (!profile) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Profile not found.</div>
 
   if (profile._notSubscriber) {
@@ -347,7 +388,7 @@ export default function DirectorProfile() {
                           {post.eventId && <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', marginLeft: 8 }}>· Event post</span>}
                         </div>
                         {isOwner && (
-                          <button type="button" onClick={() => removePost(post)} style={{ padding: 8, background: 'none', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', fontSize: 14 }} title="Remove">×</button>
+                          <button type="button" onClick={() => requestRemovePost(post)} style={{ padding: 8, background: 'none', border: 'none', color: 'rgba(255,255,255,0.6)', cursor: 'pointer', fontSize: 14 }} title="Remove">×</button>
                         )}
                       </div>
                       <div style={{ padding: '12px 16px 16px' }}>
@@ -365,6 +406,15 @@ export default function DirectorProfile() {
           )}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={!!postToRemove}
+        title="Remove post?"
+        message="This post will be permanently removed."
+        confirmLabel="Remove"
+        onConfirm={() => postToRemove && removePost(postToRemove)}
+        onCancel={() => setPostToRemove(null)}
+      />
     </div>
   )
 }

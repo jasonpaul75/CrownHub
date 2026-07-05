@@ -101,12 +101,12 @@ export default function EventScoresRaw() {
       <style>{`
         @media print {
           .no-print { display: none !important; }
-          .print-raw, .print-raw * { background: #fff !important; color: #333 !important; }
+          .print-raw, .print-raw * { background: #fff !important; color: #333 !important; font-family: Arial, Helvetica, sans-serif !important; }
           .print-raw h1, .print-raw h2, .print-raw h3, .print-raw h4 { color: #1a1a2e !important; }
           .print-raw table th { background: #f0f0f0 !important; color: #333 !important; border-color: #999 !important; }
           .print-raw table td { color: #333 !important; border-color: #999 !important; }
           .print-raw .judge-block { border-color: #ccc !important; }
-          body { background: #fff !important; }
+          body { background: #fff !important; font-family: Arial, Helvetica, sans-serif !important; }
         }
       `}</style>
 

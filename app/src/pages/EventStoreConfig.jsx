@@ -1,5 +1,7 @@
-import { useContext, useRef, useState } from 'react'
+import { useContext, useRef, useState, useEffect } from 'react'
+import { collection, getDocs, addDoc, deleteDoc } from 'firebase/firestore'
 import { EventDetailContext } from '../EventDetailContext'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 export default function EventStoreConfig() {
   const ctx = useContext(EventDetailContext)
@@ -7,6 +9,14 @@ export default function EventStoreConfig() {
   const [expandedSection, setExpandedSection] = useState(null)
   const [expandedItemIds, setExpandedItemIds] = useState(() => new Set())
   const [registrationOptionalForm, setRegistrationOptionalForm] = useState({ areaId: '', price: '' })
+  const [itemToRemove, setItemToRemove] = useState(null) // { type: 'product'|'service', id, name }
+  const [searchProducts, setSearchProducts] = useState('')
+  const [searchServices, setSearchServices] = useState('')
+  const [promoCodes, setPromoCodes] = useState([])
+  const [promoForm, setPromoForm] = useState({ code: '', discountPercent: '', discountCents: '', maxUses: '' })
+  const [promoSaving, setPromoSaving] = useState(false)
+  const filterList = (list, q, getText) =>
+    !q?.trim() ? list : list.filter((x) => (getText(x) || '').toLowerCase().includes(q.trim().toLowerCase()))
 
   const toggleItem = (key) => {
     setExpandedItemIds((prev) => {
@@ -16,16 +26,26 @@ export default function EventStoreConfig() {
       return next
     })
   }
+
+  useEffect(() => {
+    if (!ctx) return
+    const { eventId, event, db } = ctx
+    if (expandedSection === 'voting' && event?.votingEnabled && eventId) {
+      getDocs(collection(db, 'events', eventId, 'promoCodes')).then((snap) => {
+        setPromoCodes(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+      }).catch(() => {})
+    }
+  }, [ctx, expandedSection])
+
   if (!ctx) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>EventStoreConfig must be used within EventDetailLayout.</div>
 
   const {
     eventId,
     navigate,
     event,
-    setEvent,
     loadEvent,
     setMessage,
-    box,
+    showToast,
     inputStyle,
     btnPrimary,
     btnDanger,
@@ -65,6 +85,8 @@ export default function EventStoreConfig() {
     setSignUpFeeInput,
     areas,
   } = ctx
+
+  const filteredServices = filterList(services || [], searchServices, (s) => `${s.name || ''} ${s.description || ''}`)
 
   const iconSize = 28
   const sectionCards = [
@@ -194,7 +216,7 @@ export default function EventStoreConfig() {
                   padding: 'clamp(18px, 4vw, 24px) clamp(16px, 4vw, 24px)',
                   fontSize: 'clamp(14px, 2.5vw, 16px)',
                   fontWeight: 600,
-                  color: '#fff',
+                  color: isExpanded ? '#fff' : '#1a1428',
                   background: isExpanded ? 'var(--ch-gold-dark)' : 'var(--ch-gold-light)',
                   border: '2px solid var(--ch-gold-dark)',
                   borderRadius: 14,
@@ -232,23 +254,83 @@ style={{ padding: '10px 20px', fontSize: 14 }}
               Connect Stripe first (Stripe Connect section) to enable audience voting.
             </p>
           ) : (
-            <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={!!event?.votingEnabled}
-                onChange={async (e) => {
-                  setMessage('')
-                  try {
-                    await updateDoc(doc(db, 'events', eventId), { votingEnabled: e.target.checked })
-                    loadEvent()
-                    setMessage(e.target.checked ? 'Audience voting enabled.' : 'Audience voting disabled.')
-                  } catch (err) {
-                    setMessage(err.message || 'Could not update.')
-                  }
-                }}
-              />
-              <span>Enable audience voting</span>
-            </label>
+            <>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={!!event?.votingEnabled}
+                  onChange={async (e) => {
+                    setMessage('')
+                    try {
+                      await updateDoc(doc(db, 'events', eventId), { votingEnabled: e.target.checked })
+                      loadEvent()
+                      showToast(e.target.checked ? 'Audience voting enabled.' : 'Audience voting disabled.')
+                    } catch (err) {
+                      setMessage(err.message || 'Could not update.')
+                    }
+                  }}
+                />
+                <span>Enable audience voting</span>
+              </label>
+              {event?.votingEnabled && (
+                <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid rgba(255,255,255,0.2)' }}>
+                  <h4 style={{ margin: '0 0 12px 0', fontSize: 15, color: '#e5c76b' }}>Vote credit promo codes</h4>
+                  <p style={{ color: 'rgba(255,255,255,0.9)', fontSize: 13, margin: '0 0 12px 0' }}>Create discount codes for vote credit purchases. Use percent (e.g. 10) or fixed cents (e.g. 500 = $5).</p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 16 }}>
+                    <input placeholder="Code (e.g. SAVE10)" value={promoForm.code} onChange={(e) => setPromoForm((f) => ({ ...f, code: e.target.value }))} style={{ ...inputStyle, width: 120, background: '#fff', color: '#333' }} />
+                    <input placeholder="% off" value={promoForm.discountPercent} onChange={(e) => setPromoForm((f) => ({ ...f, discountPercent: e.target.value }))} style={{ ...inputStyle, width: 70, background: '#fff', color: '#333' }} />
+                    <input placeholder="Or $ off (cents)" value={promoForm.discountCents} onChange={(e) => setPromoForm((f) => ({ ...f, discountCents: e.target.value }))} style={{ ...inputStyle, width: 100, background: '#fff', color: '#333' }} />
+                    <input placeholder="Max uses (blank=unlimited)" value={promoForm.maxUses} onChange={(e) => setPromoForm((f) => ({ ...f, maxUses: e.target.value }))} style={{ ...inputStyle, width: 100, background: '#fff', color: '#333' }} />
+                    <button
+                      type="button"
+                      disabled={promoSaving || !promoForm.code.trim()}
+                      onClick={async () => {
+                        const code = promoForm.code.trim().toLowerCase()
+                        const pct = parseInt(promoForm.discountPercent, 10)
+                        const cents = parseInt(promoForm.discountCents, 10)
+                        const max = parseInt(promoForm.maxUses, 10)
+                        if (!code) return
+                        if (Number.isNaN(pct) && Number.isNaN(cents)) { setMessage('Enter percent or fixed discount.'); return }
+                        setPromoSaving(true)
+                        setMessage('')
+                        try {
+                          await addDoc(collection(db, 'events', eventId, 'promoCodes'), {
+                            code,
+                            discountPercent: !Number.isNaN(pct) && pct > 0 ? pct : null,
+                            discountCents: !Number.isNaN(cents) && cents > 0 ? cents : null,
+                            maxUses: !Number.isNaN(max) && max > 0 ? max : null,
+                            usedCount: 0,
+                          })
+                          setPromoForm({ code: '', discountPercent: '', discountCents: '', maxUses: '' })
+                          const snap = await getDocs(collection(db, 'events', eventId, 'promoCodes'))
+                          setPromoCodes(snap.docs.map((d) => ({ id: d.id, ...d.data() })))
+                          showToast('Promo code added.')
+                        } catch (err) {
+                          setMessage(err.message || 'Could not add.')
+                        }
+                        setPromoSaving(false)
+                      }}
+                      style={{ ...btnPrimary, padding: '8px 16px', fontSize: 14 }}
+                    >
+                      Add
+                    </button>
+                  </div>
+                  <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+                    {promoCodes.map((p) => (
+                      <li key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.15)' }}>
+                        <span style={{ color: '#fff' }}>
+                          <strong>{p.code}</strong>
+                          {p.discountPercent ? ` — ${p.discountPercent}% off` : p.discountCents ? ` — $${(p.discountCents / 100).toFixed(2)} off` : ''}
+                          {p.maxUses ? ` (${p.usedCount || 0}/${p.maxUses} uses)` : ` (${p.usedCount || 0} uses)`}
+                        </span>
+                        <button type="button" onClick={async () => { try { await deleteDoc(doc(db, 'events', eventId, 'promoCodes', p.id)); setPromoCodes((prev) => prev.filter((x) => x.id !== p.id)); showToast('Removed.'); } catch (err) { setMessage(err.message); } }} style={{ ...btnDanger, padding: '4px 10px', fontSize: 12 }}>Remove</button>
+                      </li>
+                    ))}
+                  </ul>
+                  {promoCodes.length === 0 && <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: 13, margin: 0 }}>No promo codes yet.</p>}
+                </div>
+              )}
+            </>
           )}
         </div>
         )}
@@ -264,7 +346,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                 try {
                   await updateDoc(doc(db, 'events', eventId), { publicStoreEnabled: e.target.checked })
                   loadEvent()
-                  setMessage(e.target.checked ? 'Store enabled.' : 'Store disabled.')
+                  showToast(e.target.checked ? 'Store enabled.' : 'Store disabled.')
                 } catch (err) {
                   setMessage(err.message || 'Could not update.')
                 }
@@ -353,7 +435,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                 type="button"
                 onClick={() => {
                   const url = `${window.location.origin}/e/${eventId}`
-                  navigator.clipboard.writeText(url).then(() => setMessage('Link copied!')).catch(() => setMessage('Could not copy.'))
+                  navigator.clipboard.writeText(url).then(() => showToast('Link copied!')).catch(() => setMessage('Could not copy.'))
                 }}
                 style={{ ...btnPrimary, padding: '10px 16px' }}
               >
@@ -418,7 +500,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                   const createLink = httpsCallable(functions, 'createAccountLink')
                   const { data } = await createLink({ origin: window.location.origin, returnPath: `/director/event/${eventId}` })
                   if (data?.url) window.location.href = data.url
-                  else setMessage('Account created. Refresh to continue.')
+                  else showToast('Account created. Refresh to continue.')
                 } catch (err) {
                   setMessage(err.message || 'Could not connect Stripe.')
                 }
@@ -449,7 +531,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                   try {
                     await updateDoc(doc(db, 'events', eventId), { registrationEnabled: e.target.checked })
                     loadEvent()
-                    setMessage(e.target.checked ? 'Registration enabled.' : 'Registration disabled.')
+                    showToast(e.target.checked ? 'Registration enabled.' : 'Registration disabled.')
                   } catch (err) {
                     setMessage(err.message || 'Could not update.')
                   }
@@ -468,7 +550,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                       try {
                         await updateDoc(doc(db, 'events', eventId), { registrationMode: e.target.value })
                         loadEvent()
-                        setMessage('Mode updated.')
+                        showToast('Mode updated.')
                       } catch (err) {
                         setMessage(err.message || 'Could not update.')
                       }
@@ -506,7 +588,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                                 const next = { ...(event?.registrationMandatoryPrices || {}), [area.id]: Math.max(0, v) }
                                 updateDoc(doc(db, 'events', eventId), { registrationMandatoryPrices: next }).then(() => {
                                   loadEvent()
-                                  setMessage('Price updated.')
+                                  showToast('Price updated.')
                                 }).catch((err) => setMessage(err.message || 'Could not update.'))
                               }}
                               style={{ width: 80, ...inputStyle }}
@@ -539,7 +621,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                               const next = (event?.registrationOptionals || []).map((o, i) => i === idx ? { ...o, priceCents: Math.max(0, v) } : o)
                               await updateDoc(doc(db, 'events', eventId), { registrationOptionals: next })
                               loadEvent()
-                              setMessage('Price updated.')
+                              showToast('Price updated.')
                             }}
                             style={{ width: 70, ...inputStyle }}
                           />
@@ -550,7 +632,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                             const next = (event?.registrationOptionals || []).filter((o, i) => i !== idx)
                             await updateDoc(doc(db, 'events', eventId), { registrationOptionals: next })
                             loadEvent()
-                            setMessage('Optional removed.')
+                            showToast('Optional removed.')
                           }}
                           style={btnDanger}
                         >
@@ -597,7 +679,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                         await updateDoc(doc(db, 'events', eventId), { registrationOptionals: next })
                         loadEvent()
                         setRegistrationOptionalForm({ areaId: '', price: '' })
-                        setMessage('Optional added.')
+                        showToast('Optional added.')
                       }}
                       style={btnPrimary}
                     >
@@ -621,7 +703,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                   try {
                     await updateDoc(doc(db, 'events', eventId), { signUpEnabled: e.target.checked })
                     loadEvent()
-                    setMessage(e.target.checked ? 'Sign-up enabled.' : 'Sign-up disabled.')
+                    showToast(e.target.checked ? 'Sign-up enabled.' : 'Sign-up disabled.')
                   } catch (err) {
                     setMessage(err.message || 'Could not update.')
                   }
@@ -645,7 +727,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                     try {
                       await updateDoc(doc(db, 'events', eventId), { signUpFeeCents: Math.max(0, val) })
                       loadEvent()
-                      setMessage('Entry fee updated.')
+                      showToast('Entry fee updated.')
                     } catch (err) {
                       setMessage(err.message || 'Could not update.')
                     }
@@ -674,7 +756,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                   try {
                     await updateDoc(doc(db, 'events', eventId), { registrationEnabled: e.target.checked })
                     loadEvent()
-                    setMessage(e.target.checked ? 'Registration enabled.' : 'Registration disabled.')
+                    showToast(e.target.checked ? 'Registration enabled.' : 'Registration disabled.')
                   } catch (err) {
                     setMessage(err.message || 'Could not update.')
                   }
@@ -693,7 +775,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                       try {
                         await updateDoc(doc(db, 'events', eventId), { registrationMode: e.target.value })
                         loadEvent()
-                        setMessage('Mode updated.')
+                        showToast('Mode updated.')
                       } catch (err) {
                         setMessage(err.message || 'Could not update.')
                       }
@@ -731,7 +813,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                                 const next = { ...(event?.registrationMandatoryPrices || {}), [area.id]: Math.max(0, v) }
                                 updateDoc(doc(db, 'events', eventId), { registrationMandatoryPrices: next }).then(() => {
                                   loadEvent()
-                                  setMessage('Price updated.')
+                                  showToast('Price updated.')
                                 }).catch((err) => setMessage(err.message || 'Could not update.'))
                               }}
                               style={{ width: 80, ...inputStyle }}
@@ -764,7 +846,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                               const next = (event?.registrationOptionals || []).map((o, i) => i === idx ? { ...o, priceCents: Math.max(0, v) } : o)
                               await updateDoc(doc(db, 'events', eventId), { registrationOptionals: next })
                               loadEvent()
-                              setMessage('Price updated.')
+                              showToast('Price updated.')
                             }}
                             style={{ width: 70, ...inputStyle }}
                           />
@@ -775,7 +857,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                             const next = (event?.registrationOptionals || []).filter((o, i) => i !== idx)
                             await updateDoc(doc(db, 'events', eventId), { registrationOptionals: next })
                             loadEvent()
-                            setMessage('Optional removed.')
+                            showToast('Optional removed.')
                           }}
                           style={btnDanger}
                         >
@@ -821,7 +903,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                         await updateDoc(doc(db, 'events', eventId), { registrationOptionals: next })
                         loadEvent()
                         setRegistrationOptionalForm({ areaId: '', price: '' })
-                        setMessage('Optional added.')
+                        showToast('Optional added.')
                       }}
                       style={btnPrimary}
                     >
@@ -950,8 +1032,18 @@ style={{ padding: '10px 20px', fontSize: 14 }}
             </form>
           )}
           {(products?.length ?? 0) > 0 ? (
-            <ul style={{ listStyle: 'none', padding: 0 }}>
-              {products.map((p) => {
+            <>
+              {products.length > 5 && (
+                <input
+                  type="search"
+                  placeholder="Filter products…"
+                  value={searchProducts}
+                  onChange={(e) => setSearchProducts(e.target.value)}
+                  style={{ width: '100%', marginBottom: 12, ...inputStyle }}
+                />
+              )}
+              <ul style={{ listStyle: 'none', padding: 0 }}>
+              {filterList(products, searchProducts, (p) => `${p.name || ''} ${p.description || ''}`).map((p) => {
                 const key = `product-${p.id}`
                 const isOpen = expandedItemIds.has(key)
                 return (
@@ -983,7 +1075,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                         </div>
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button type="button" onClick={() => setProductEditing({ id: p.id, name: p.name, price: String((p.price || 0) / 100), description: p.description || '', imageUrl: p.imageUrl || '' })} style={{ ...btnPrimary, padding: '6px 12px', fontSize: 14 }}>Edit</button>
-                          <button type="button" onClick={() => removeProduct(p.id)} style={btnDanger}>Remove</button>
+                          <button type="button" onClick={() => setItemToRemove({ type: 'product', id: p.id, name: p.name })} style={btnDanger}>Remove</button>
                         </div>
                       </div>
                     )}
@@ -991,6 +1083,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                 )
               })}
             </ul>
+            </>
           ) : (
             <p style={{ color: 'rgba(255,255,255,0.95)', margin: 0 }}>No products yet. Add products to sell on the store.</p>
           )}
@@ -1020,8 +1113,18 @@ style={{ padding: '10px 20px', fontSize: 14 }}
             </form>
           )}
           {(services?.length ?? 0) > 0 ? (
-            <ul style={{ listStyle: 'none', padding: 0 }}>
-              {services.map((s) => {
+            <>
+              {(services?.length ?? 0) > 5 && (
+                <input
+                  type="search"
+                  placeholder="Filter services…"
+                  value={searchServices}
+                  onChange={(e) => setSearchServices(e.target.value)}
+                  style={{ width: '100%', marginBottom: 12, ...inputStyle }}
+                />
+              )}
+              <ul style={{ listStyle: 'none', padding: 0 }}>
+              {filteredServices.map((s) => {
                 const key = `service-${s.id}`
                 const isOpen = expandedItemIds.has(key)
                 return (
@@ -1052,7 +1155,7 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                         </div>
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button type="button" onClick={() => setServiceEditing({ id: s.id, name: s.name, price: String((s.price || 0) / 100), description: s.description || '' })} style={{ ...btnPrimary, padding: '6px 12px', fontSize: 14 }}>Edit</button>
-                          <button type="button" onClick={() => removeService(s.id)} style={btnDanger}>Remove</button>
+                          <button type="button" onClick={() => setItemToRemove({ type: 'service', id: s.id, name: s.name })} style={btnDanger}>Remove</button>
                         </div>
                       </div>
                     )}
@@ -1060,11 +1163,24 @@ style={{ padding: '10px 20px', fontSize: 14 }}
                 )
               })}
             </ul>
+            </>
           ) : (
             <p style={{ color: 'rgba(255,255,255,0.95)', margin: 0 }}>No services yet. Add services to offer on the store.</p>
           )}
         </div>
         )}
+      <ConfirmDialog
+        open={!!itemToRemove}
+        title={itemToRemove ? `Remove ${itemToRemove.type === 'product' ? 'product' : 'service'}?` : ''}
+        message={itemToRemove ? `Remove ${itemToRemove.name || 'this item'}? This cannot be undone.` : ''}
+        confirmLabel="Remove"
+        onConfirm={() => {
+          if (itemToRemove?.type === 'product') removeProduct(itemToRemove.id)
+          else if (itemToRemove?.type === 'service') removeService(itemToRemove.id)
+          setItemToRemove(null)
+        }}
+        onCancel={() => setItemToRemove(null)}
+      />
     </div>
   )
 }

@@ -91,7 +91,7 @@ export default function MarketplaceEventStores() {
           placeholder="Search events…"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          style={{ width: '100%', padding: 14, fontSize: 16, border: '2px solid rgba(201,162,39,0.5)', borderRadius: 12, background: 'rgba(0,0,0,0.2)', color: '#fff', outline: 'none', boxSizing: 'border-box', marginBottom: 16 }}
+          style={{ width: '100%', padding: 14, fontSize: 16, border: '2px solid rgba(201,162,39,0.5)', borderRadius: 12, background: 'rgba(0,0,0,0.2)', color: '#fff', boxSizing: 'border-box', marginBottom: 16 }}
         />
       </div>
 

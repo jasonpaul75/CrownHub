@@ -95,11 +95,18 @@ export default function EventScoresMatrix() {
   const tdStyle = { padding: '10px 12px', border: '1px solid rgba(201,162,39,0.4)', color: '#fff' }
 
   return (
-    <div style={{ padding: 'clamp(12px, 4vw, 24px)', maxWidth: 1200, width: '100%', margin: '0 auto', overflowX: 'auto', textAlign: 'center', color: '#fff' }}>
+    <div className="print-matrix" style={{ padding: 'clamp(12px, 4vw, 24px)', maxWidth: 1200, width: '100%', margin: '0 auto', overflowX: 'auto', textAlign: 'center', color: '#fff' }}>
       <style>{`
         @media print {
           .no-print { display: none !important; }
-          body { background: #fff !important; }
+          .print-matrix { background: #fff !important; color: #333 !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .print-matrix h1, .print-matrix h2, .print-matrix h3, .print-matrix h4 { color: #1a1a2e !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .print-matrix p, .print-matrix td, .print-matrix th, .print-matrix span { color: #333 !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .print-matrix table { font-family: Arial, Helvetica, sans-serif !important; }
+          .print-matrix table th { background: #f5f5f5 !important; color: #333 !important; border-color: #999 !important; }
+          .print-matrix table td { color: #333 !important; border-color: #ddd !important; }
+          .print-matrix > div:not(.no-print) { background: #fff !important; border-color: #ddd !important; }
+          body { background: #fff !important; font-family: Arial, Helvetica, sans-serif !important; }
         }
       `}</style>
 

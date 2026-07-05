@@ -26,9 +26,14 @@ export default function EventVoteCreditsStore() {
   const [checkoutLoading, setCheckoutLoading] = useState(false)
   const [message, setMessage] = useState('')
   const [checkoutSuccess, setCheckoutSuccess] = useState(false)
+  const [promoCode, setPromoCode] = useState('')
+  const [promoError, setPromoError] = useState('')
+  const [promoDiscount, setPromoDiscount] = useState(null) // { discountCents, valid }
 
   const cartTotalCents = cart.reduce((s, i) => s + i.priceCents * i.qty, 0)
   const cartCredits = cart.reduce((s, i) => s + i.credits * i.qty, 0)
+  const discountCents = promoDiscount?.valid ? promoDiscount.discountCents : 0
+  const finalCents = Math.max(0, cartTotalCents - discountCents)
 
   useEffect(() => {
     if (!eventId || !auth.currentUser?.uid) return
@@ -93,6 +98,28 @@ export default function EventVoteCreditsStore() {
     setCart((prev) => prev.map((p) => (p.productId === productId ? { ...p, qty } : p)))
   }
 
+  async function validatePromo() {
+    const code = (promoCode || '').trim()
+    setPromoError('')
+    setPromoDiscount(null)
+    if (!code || !eventId || cartTotalCents < 1) return
+    try {
+      const validate = httpsCallable(functions, 'validateEventPromoCode')
+      const { data } = await validate({ eventId, code, cartTotalCents })
+      if (data?.valid && data?.discountCents > 0) {
+        setPromoDiscount({ discountCents: data.discountCents, valid: true })
+      } else {
+        setPromoError(data?.error || 'Invalid or expired code.')
+      }
+    } catch (e) {
+      setPromoError(e.message || 'Could not validate code.')
+    }
+  }
+
+  useEffect(() => {
+    if (!promoCode?.trim()) setPromoDiscount(null)
+  }, [promoCode, cartTotalCents])
+
   async function handleCheckout() {
     if (cart.length === 0) {
       setMessage('Your cart is empty.')
@@ -117,6 +144,7 @@ export default function EventVoteCreditsStore() {
         })),
         customerEmail: auth.currentUser?.email || '',
         origin: window.location.origin,
+        promoCode: (promoCode || '').trim() || undefined,
       })
       if (data?.url) {
         window.location.href = data.url
@@ -240,7 +268,28 @@ export default function EventVoteCreditsStore() {
               </div>
             ))}
             <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.2)' }}>
-              <strong style={{ color: '#fff' }}>Total: {cartCredits} credits — ${(cartTotalCents / 100).toFixed(2)}</strong>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 8 }}>
+                <input
+                  type="text"
+                  placeholder="Promo code"
+                  value={promoCode}
+                  onChange={(e) => { setPromoCode(e.target.value); setPromoError(''); setPromoDiscount(null); }}
+                  style={{ padding: '8px 12px', fontSize: 14, border: '1px solid rgba(255,255,255,0.5)', borderRadius: 8, background: 'rgba(0,0,0,0.2)', color: '#fff', minWidth: 140 }}
+                />
+                <button
+                  type="button"
+                  onClick={validatePromo}
+                  style={{ ...btnStyle, padding: '8px 16px', fontSize: 14 }}
+                >
+                  Apply
+                </button>
+              </div>
+              {promoError && <p style={{ margin: '0 0 8px 0', fontSize: 13, color: '#e57373' }}>{promoError}</p>}
+              {promoDiscount?.valid && <p style={{ margin: '0 0 8px 0', fontSize: 13, color: '#81c784' }}>−${(discountCents / 100).toFixed(2)} discount applied</p>}
+              <strong style={{ color: '#fff' }}>
+                Total: {cartCredits} credits — ${(finalCents / 100).toFixed(2)}
+                {discountCents > 0 && <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.8)', textDecoration: 'line-through', marginLeft: 8 }}>${(cartTotalCents / 100).toFixed(2)}</span>}
+              </strong>
             </div>
             <p style={{ margin: '12px 0 0', fontSize: 13, color: 'rgba(255,255,255,0.85)', fontStyle: 'italic' }}>{EXPIRATION_TERMS}</p>
           </div>

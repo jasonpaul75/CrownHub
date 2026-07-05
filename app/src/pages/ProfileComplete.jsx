@@ -168,8 +168,9 @@ export default function ProfileComplete() {
         </p>
         <form onSubmit={handleSubmit}>
           <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Username</label>
+            <label htmlFor="profile-username" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Username</label>
             <input
+              id="profile-username"
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
@@ -177,38 +178,49 @@ export default function ProfileComplete() {
               placeholder="Unique display name"
               minLength={2}
               className="ch-input"
+              aria-invalid={!!message && (message.includes('Username') || message.includes('username'))}
+              aria-describedby={message ? 'profilecomplete-message' : undefined}
             />
           </div>
           <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>First name</label>
+            <label htmlFor="profile-firstname" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>First name</label>
             <input
+              id="profile-firstname"
               type="text"
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
               required
               placeholder="First name"
               className="ch-input"
+              aria-invalid={!!message && message.includes('first name')}
+              aria-describedby={message ? 'profilecomplete-message' : undefined}
             />
           </div>
           <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Last name</label>
+            <label htmlFor="profile-lastname" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Last name</label>
             <input
+              id="profile-lastname"
               type="text"
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
               required
               placeholder="Last name"
               className="ch-input"
+              aria-invalid={!!message && message.includes('last name')}
+              aria-describedby={message ? 'profilecomplete-message' : undefined}
             />
           </div>
           <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Date of birth</label>
+            <label htmlFor="profile-dob" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Date of birth</label>
             <input
+              id="profile-dob"
               type="date"
               value={dateOfBirth}
               onChange={(e) => { setDateOfBirth(e.target.value); setParentalConsent(false); }}
               required
               className="ch-input"
+              aria-invalid={!!message && (message.includes('13') || message.includes('Date of birth'))}
+              aria-describedby={message ? 'profilecomplete-message' : undefined}
             />
             {isUnderAge && (dateOfBirth || '').trim() && (
               <p style={{ margin: '8px 0 0 0', fontSize: 13, color: 'rgba(255,180,180,0.95)' }}>You must be at least 13 years old to use Crown Hub.</p>
@@ -225,28 +237,28 @@ export default function ProfileComplete() {
           {isDirector && (
             <>
               <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Address</label>
-                <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} required placeholder="Street address, city, state, zip" className="ch-input" />
+                <label htmlFor="profile-address" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Address</label>
+                <input id="profile-address" type="text" value={address} onChange={(e) => setAddress(e.target.value)} required placeholder="Street address, city, state, zip" className="ch-input" aria-invalid={!!message && message.includes('Address')} aria-describedby={message ? 'profilecomplete-message' : undefined} />
               </div>
               <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Phone number</label>
-                <input type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} required placeholder="Phone number" className="ch-input" />
+                <label htmlFor="profile-phone" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Phone number</label>
+                <input id="profile-phone" type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} required placeholder="Phone number" className="ch-input" aria-invalid={!!message && message.includes('phone')} aria-describedby={message ? 'profilecomplete-message' : undefined} />
               </div>
             </>
           )}
           {isVendor && (
             <>
               <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Legal business name</label>
-                <input type="text" value={businessLegalName} onChange={(e) => setBusinessLegalName(e.target.value)} required placeholder="Official business name" className="ch-input" />
+                <label htmlFor="profile-business-name" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Legal business name</label>
+                <input id="profile-business-name" type="text" value={businessLegalName} onChange={(e) => setBusinessLegalName(e.target.value)} required placeholder="Official business name" className="ch-input" aria-invalid={!!message && message.includes('business')} aria-describedby={message ? 'profilecomplete-message' : undefined} />
               </div>
               <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Business address</label>
-                <input type="text" value={businessAddress} onChange={(e) => setBusinessAddress(e.target.value)} required placeholder="Street address, city, state, zip" className="ch-input" />
+                <label htmlFor="profile-business-address" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Business address</label>
+                <input id="profile-business-address" type="text" value={businessAddress} onChange={(e) => setBusinessAddress(e.target.value)} required placeholder="Street address, city, state, zip" className="ch-input" aria-invalid={!!message && message.includes('business')} aria-describedby={message ? 'profilecomplete-message' : undefined} />
               </div>
               <div style={{ marginBottom: 16 }}>
-                <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Business type</label>
-                <select value={businessType} onChange={(e) => setBusinessType(e.target.value)} required className="ch-input">
+                <label htmlFor="profile-business-type" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Business type</label>
+                <select id="profile-business-type" value={businessType} onChange={(e) => setBusinessType(e.target.value)} required className="ch-input" aria-invalid={!!message && message.includes('business')} aria-describedby={message ? 'profilecomplete-message' : undefined}>
                   <option value="">Select type</option>
                   {VENDOR_BUSINESS_TYPES.map((t) => (
                     <option key={t.value} value={t.value}>{t.label}</option>
@@ -256,8 +268,9 @@ export default function ProfileComplete() {
             </>
           )}
           <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Profile photo URL (optional)</label>
+            <label htmlFor="profile-photourl" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Profile photo URL (optional)</label>
             <input
+              id="profile-photourl"
               type="url"
               value={photoUrl}
               onChange={(e) => setPhotoUrl(e.target.value)}
@@ -276,7 +289,7 @@ export default function ProfileComplete() {
           Sign out
         </button>
         {message && (
-          <p style={{ marginTop: 16, padding: 12, background: message.includes('Could not') || message.includes('taken') ? 'rgba(240,100,100,0.3)' : 'rgba(100,200,100,0.3)', color: '#fff', borderRadius: 12, fontSize: 14 }}>{message}</p>
+          <p role="alert" id="profilecomplete-message" style={{ marginTop: 16, padding: 12, background: message.includes('Could not') || message.includes('taken') ? 'rgba(240,100,100,0.3)' : 'rgba(100,200,100,0.3)', color: '#fff', borderRadius: 12, fontSize: 14 }}>{message}</p>
         )}
       </div>
     </div>

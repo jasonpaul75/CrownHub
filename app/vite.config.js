@@ -12,17 +12,8 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024, // 10MB for large assets (e.g. user-bg.png)
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api/],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/crown-hub-586a9\.web\.app\/station\/.*/,
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'station-pages',
-              networkTimeoutSeconds: 10,
-              cacheableResponse: { statuses: [0, 200] },
-            },
-          },
-        ],
+        // Avoid NetworkFirst runtime routes for /station/* — they can throw Workbox "no-response"
+        // when the cache is cold and the handler rejects, breaking the judging link after deploy.
       },
       manifest: {
         name: 'Crown Hub',

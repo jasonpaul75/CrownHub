@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { doc, getDoc } from 'firebase/firestore'
 import { db, auth, functions, httpsCallable } from '../firebase'
 import jsQR from 'jsqr'
+import SkeletonLoader from '../components/SkeletonLoader'
 
 const pageStyle = {
   minHeight: '100vh',
@@ -38,6 +39,7 @@ export default function TicketScanner() {
   const [closingRegistration, setClosingRegistration] = useState(false)
   const [receiptData, setReceiptData] = useState(null) // { registration, contestant, eventName } after close
   const [cameraError, setCameraError] = useState('')
+  const [closeRegError, setCloseRegError] = useState('')
   const receiptRef = useRef(null)
 
   useEffect(() => {
@@ -59,6 +61,9 @@ export default function TicketScanner() {
         return
       }
       setEvent({ id: snap.id, ...data })
+      setLoading(false)
+    }).catch((err) => {
+      setError(err?.message || 'Could not load event. Check your connection and try again.')
       setLoading(false)
     })
   }, [eventId])
@@ -126,7 +131,15 @@ export default function TicketScanner() {
                   contestant: regRes.contestant,
                   eventName: regRes.eventName || event?.name,
                 })
+              } else {
+                const msg = (regRes.message || res.message || 'Unrecognized QR code').trim() || 'Unrecognized QR code'
+                setScanResult({ valid: false, message: msg })
+                setTimeout(() => setScanResult(null), 3500)
               }
+            }).catch(() => {
+              const msg = (res.message || 'Could not validate code').trim() || 'Could not validate code'
+              setScanResult({ valid: false, message: msg })
+              setTimeout(() => setScanResult(null), 3500)
             })
           }
         })
@@ -140,6 +153,7 @@ export default function TicketScanner() {
   const handleCloseRegistration = useCallback(async () => {
     if (!registrationResult?.registration?.id || closingRegistration) return
     setClosingRegistration(true)
+    setCloseRegError('')
     try {
       const closeReg = httpsCallable(functions, 'closeRegistration')
       const { data } = await closeReg({
@@ -155,6 +169,7 @@ export default function TicketScanner() {
       setRegistrationResult(null)
     } catch (err) {
       console.error('Close registration failed:', err)
+      setCloseRegError(err?.message || err?.code || 'Could not close registration. Try again.')
     } finally {
       setClosingRegistration(false)
     }
@@ -201,7 +216,16 @@ export default function TicketScanner() {
     }
   }, [event, cameraError, tick])
 
-  if (loading) return <div style={pageStyle}><p>Loading…</p></div>
+  if (loading) {
+    return (
+      <div style={pageStyle}>
+        <div style={{ maxWidth: 400, margin: '0 auto' }}>
+          <SkeletonLoader variant="list" lines={4} />
+          <div style={{ marginTop: 24, ...videoStyle, minHeight: 220 }} />
+        </div>
+      </div>
+    )
+  }
   if (error) {
     return (
       <div style={pageStyle}>
@@ -266,11 +290,14 @@ export default function TicketScanner() {
               <option value="other">Other</option>
             </select>
           </div>
+          {closeRegError && (
+            <p style={{ margin: '0 0 12px 0', padding: 12, background: 'rgba(239,68,68,0.25)', borderRadius: 8, color: '#fecaca', fontSize: 14 }}>{closeRegError}</p>
+          )}
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" onClick={handleCloseRegistration} disabled={closingRegistration || registrationResult.registration?.checkInStatus === 'closed'} style={{ padding: '10px 20px', background: '#15803d', color: '#fff', border: 'none', borderRadius: 8, cursor: closingRegistration ? 'not-allowed' : 'pointer' }}>
               {closingRegistration ? 'Closing…' : 'Close registration'}
             </button>
-            <button type="button" onClick={() => setRegistrationResult(null)} style={{ padding: '10px 20px', background: '#555', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>
+            <button type="button" onClick={() => { setCloseRegError(''); setRegistrationResult(null) }} style={{ padding: '10px 20px', background: '#555', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>
               Cancel
             </button>
           </div>
@@ -282,6 +309,8 @@ export default function TicketScanner() {
         <canvas ref={canvasRef} style={{ display: 'none' }} />
         {scanResult && (
           <div
+            role="status"
+            aria-live="assertive"
             style={{
               position: 'absolute',
               top: 0, left: 0, right: 0, bottom: 0,
@@ -294,7 +323,7 @@ export default function TicketScanner() {
           >
             <div style={{ textAlign: 'center', padding: 24 }}>
               <div style={{ fontSize: 48, marginBottom: 8 }}>{scanResult.valid ? '✓' : '✗'}</div>
-              <div>{scanResult.valid ? 'Valid' : 'Already used'}</div>
+              <div>{scanResult.valid ? 'Valid' : (scanResult.message || 'Not valid')}</div>
               {scanResult.portionName && <div style={{ fontSize: 16, marginTop: 4, opacity: 0.95 }}>{scanResult.portionName}</div>}
               {scanResult.valid && <div style={{ fontSize: 14, marginTop: 8 }}>Show this at entry</div>}
             </div>

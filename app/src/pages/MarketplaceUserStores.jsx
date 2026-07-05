@@ -140,7 +140,7 @@ export default function MarketplaceUserStores() {
           placeholder="Search user listings…"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          style={{ width: '100%', padding: 14, fontSize: 16, border: '2px solid rgba(201,162,39,0.5)', borderRadius: 12, background: 'rgba(0,0,0,0.2)', color: '#fff', outline: 'none', boxSizing: 'border-box', marginBottom: 12 }}
+          style={{ width: '100%', padding: 14, fontSize: 16, border: '2px solid rgba(201,162,39,0.5)', borderRadius: 12, background: 'rgba(0,0,0,0.2)', color: '#fff',  boxSizing: 'border-box', marginBottom: 12 }}
         />
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 16 }}>
           <label style={{ fontSize: 14, color: 'rgba(255,255,255,0.9)' }}>Price range:</label>
@@ -154,7 +154,7 @@ export default function MarketplaceUserStores() {
             placeholder="Min $"
             value={priceMin}
             onChange={(e) => setPriceMin(e.target.value)}
-            style={{ width: 80, padding: 10, fontSize: 14, border: '2px solid rgba(201,162,39,0.5)', borderRadius: 10, background: 'rgba(0,0,0,0.2)', color: '#fff', outline: 'none', boxSizing: 'border-box' }}
+            style={{ width: 80, padding: 10, fontSize: 14, border: '2px solid rgba(201,162,39,0.5)', borderRadius: 10, background: 'rgba(0,0,0,0.2)', color: '#fff',  boxSizing: 'border-box' }}
           />
           <span style={{ color: 'rgba(255,255,255,0.7)', fontSize: 14 }}>–</span>
           <input
@@ -167,7 +167,7 @@ export default function MarketplaceUserStores() {
             placeholder="Max $"
             value={priceMax}
             onChange={(e) => setPriceMax(e.target.value)}
-            style={{ width: 80, padding: 10, fontSize: 14, border: '2px solid rgba(201,162,39,0.5)', borderRadius: 10, background: 'rgba(0,0,0,0.2)', color: '#fff', outline: 'none', boxSizing: 'border-box' }}
+            style={{ width: 80, padding: 10, fontSize: 14, border: '2px solid rgba(201,162,39,0.5)', borderRadius: 10, background: 'rgba(0,0,0,0.2)', color: '#fff',  boxSizing: 'border-box' }}
           />
           {currentUserId && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>

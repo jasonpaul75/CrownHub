@@ -85,13 +85,15 @@ export default function EventContestantScoreSheets() {
             color: #333 !important;
             border-color: #999 !important;
             padding: 24px !important;
+            font-family: Arial, Helvetica, sans-serif !important;
           }
-          .score-sheet h2, .score-sheet h3, .score-sheet h4, .score-sheet h5 { color: #1a1a2e !important; }
-          .score-sheet p, .score-sheet td, .score-sheet th { color: #333 !important; }
+          .score-sheet h2, .score-sheet h3, .score-sheet h4, .score-sheet h5 { color: #1a1a2e !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .score-sheet p, .score-sheet td, .score-sheet th { color: #333 !important; font-family: Arial, Helvetica, sans-serif !important; }
           .score-sheet th { border-color: #999 !important; background: #f5f5f5 !important; }
           .score-sheet td { border-color: #ddd !important; }
+          .score-sheet table { font-family: Arial, Helvetica, sans-serif !important; }
           .score-sheet:last-child { break-after: auto; }
-          body { background: #fff !important; }
+          body { background: #fff !important; font-family: Arial, Helvetica, sans-serif !important; }
         }
       `}</style>
 

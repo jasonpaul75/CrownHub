@@ -5,6 +5,7 @@ import { auth, db } from '../firebase'
 import { signOut } from 'firebase/auth'
 import { useDirectorContext } from '../DirectorContext'
 import { DirectorUpgradePrompt } from './DirectorPaywall'
+import { computeAreaAggregate } from '../scoringUtils'
 
 const btnSecondary = { padding: '8px 16px', background: 'rgba(255,255,255,0.2)', color: '#fff', border: '1px solid rgba(255,255,255,0.5)', borderRadius: 8, cursor: 'pointer' }
 const listItemStyle = {
@@ -78,67 +79,47 @@ export default function EventScoresDivision() {
   }
   if (!hasEventAccess) return <DirectorUpgradePrompt />
 
-  const areaIds = new Set(areas.map((a) => a.id))
-  const judgeIds = [...new Set(areaResults.map((r) => r.judgeId))]
-  const judgesWithAllAreas = judgeIds.filter((jid) => {
-    const submittedAreas = new Set(areaResults.filter((r) => r.judgeId === jid).map((r) => r.areaId))
-    return areaIds.size > 0 && [...areaIds].every((aid) => submittedAreas.has(aid))
-  })
   const mandatoryAreas = areas.filter((a) => a.mandatory !== false)
-  const optionalAreas = areas.filter((a) => a.mandatory === false)
   const totalWeight = mandatoryAreas.reduce((s, a) => s + (parseFloat(a.weight) || 1 / Math.max(mandatoryAreas.length, 1)), 0) || 1
   const judgeById = Object.fromEntries(judges.map((j) => [j.id, j]))
+
   const getJudgeWeight = (jid) => {
     const j = judgeById[jid]
     const w = parseFloat(j?.weight)
     return Number.isFinite(w) && w > 0 ? w : 1
   }
 
-  const contestantTotals = {}
-  for (const c of contestants) contestantTotals[c.id] = { name: c.name, number: c.number, weightedSum: 0 }
-  for (const jid of judgesWithAllAreas) {
-    const jw = getJudgeWeight(jid)
-    for (const area of mandatoryAreas) {
-      const res = areaResults.find((r) => r.judgeId === jid && r.areaId === area.id)
-      const aw = (parseFloat(area.weight) || 1 / Math.max(mandatoryAreas.length, 1)) / totalWeight
-      if (res?.rankings) {
-        for (const r of res.rankings) {
-          if (contestantTotals[r.contestantId]) {
-            const ded = deductions[`${r.contestantId}_${area.id}`]?.deduction ?? 0
-            contestantTotals[r.contestantId].weightedSum += jw * aw * Math.max(0, r.totalScore - ded)
-          }
-        }
-      }
-    }
-  }
-  const overallList = Object.entries(contestantTotals)
-    .filter(([, v]) => v.weightedSum > 0)
-    .map(([cid, v]) => ({ contestantId: cid, ...v, total: v.weightedSum }))
-    .sort((a, b) => b.total - a.total)
+  const normMode = event?.scoringNormalization || 'none'
 
   const areaLists = areas.map((area) => {
     const resultsForArea = areaResults.filter((r) => r.areaId === area.id)
     if (resultsForArea.length === 0) return { area, list: [] }
-    const byContestant = {}
-    for (const res of resultsForArea) {
-      const jw = getJudgeWeight(res.judgeId)
-      for (const r of res.rankings || []) {
-        if (!byContestant[r.contestantId]) byContestant[r.contestantId] = { name: r.contestantName, number: r.contestantNumber, weightedSum: 0 }
-        byContestant[r.contestantId].weightedSum += jw * r.totalScore
-      }
-    }
+    const byContestant = computeAreaAggregate(resultsForArea, getJudgeWeight, normMode)
     const dedKey = (cid) => `${cid}_${area.id}`
     const list = Object.entries(byContestant)
-      .filter(([, v]) => v.weightedSum > 0)
+      .filter(([, v]) => (v.weightedSum ?? 0) > 0)
       .map(([cid, v]) => {
         const ded = deductions[dedKey(cid)]?.deduction ?? 0
-        return { contestantId: cid, ...v, total: Math.max(0, v.weightedSum - ded) }
+        return { contestantId: cid, ...v, total: Math.max(0, (v.weightedSum ?? 0) - ded) }
       })
       .sort((a, b) => b.total - a.total)
     return { area, list }
   })
   const mandatoryAreaLists = areaLists.filter(({ area }) => area.mandatory !== false)
   const optionalAreaLists = areaLists.filter(({ area }) => area.mandatory === false)
+
+  const contestantTotals = {}
+  for (const c of contestants) contestantTotals[c.id] = { name: c.name, number: c.number, weightedSum: 0 }
+  for (const { area, list } of mandatoryAreaLists) {
+    const aw = (parseFloat(area.weight) || 1 / Math.max(mandatoryAreas.length, 1)) / totalWeight
+    for (const item of list) {
+      if (contestantTotals[item.contestantId]) contestantTotals[item.contestantId].weightedSum += aw * item.total
+    }
+  }
+  const overallList = Object.entries(contestantTotals)
+    .filter(([, v]) => v.weightedSum > 0)
+    .map(([cid, v]) => ({ contestantId: cid, ...v, total: v.weightedSum }))
+    .sort((a, b) => b.total - a.total)
 
   const contestantIdsByDivision = {}
   if (divisions.length > 0) {
@@ -156,25 +137,17 @@ export default function EventScoresDivision() {
         .filter((c) => c.supreme && c.divisionId && divisionIdSet.has(c.divisionId))
         .map((c) => c.id)
     )
-    if (eligibleIds.size === 0) return { supremeDivision: sd, list: [] }
+    if (eligibleIds.size === 0) return { supremeDivision: sd, list: [], optionalLists: [] }
     const byCont = {}
     for (const cid of eligibleIds) {
       const c = contestants.find((x) => x.id === cid)
       if (c) byCont[cid] = { name: c.name, number: c.number, weightedSum: 0 }
     }
-    for (const jid of judgesWithAllAreas) {
-      const jw = getJudgeWeight(jid)
-      for (const area of mandatoryAreas) {
-        const res = areaResults.find((r) => r.judgeId === jid && r.areaId === area.id)
-        const aw = (parseFloat(area.weight) || 1 / Math.max(mandatoryAreas.length, 1)) / totalWeight
-        if (res?.rankings) {
-          for (const r of res.rankings) {
-            if (!eligibleIds.has(r.contestantId)) continue
-            if (byCont[r.contestantId]) {
-              const ded = deductions[`${r.contestantId}_${area.id}`]?.deduction ?? 0
-              byCont[r.contestantId].weightedSum += jw * aw * Math.max(0, r.totalScore - ded)
-            }
-          }
+    for (const { area, list } of mandatoryAreaLists) {
+      const aw = (parseFloat(area.weight) || 1 / Math.max(mandatoryAreas.length, 1)) / totalWeight
+      for (const item of list) {
+        if (eligibleIds.has(item.contestantId) && byCont[item.contestantId]) {
+          byCont[item.contestantId].weightedSum += aw * item.total
         }
       }
     }
@@ -182,7 +155,17 @@ export default function EventScoresDivision() {
       .filter(([, v]) => v.weightedSum > 0)
       .map(([cid, v]) => ({ contestantId: cid, ...v, total: v.weightedSum }))
       .sort((a, b) => b.total - a.total)
-    return { supremeDivision: sd, list }
+    // Optional competitions for this supreme: only contestants who are supreme-eligible AND have that optional area in their areaIds
+    const optionalLists = optionalAreaLists.map(({ area, list: areaList }) => {
+      const filtered = areaList.filter((r) => {
+        if (!eligibleIds.has(r.contestantId)) return false
+        const c = contestants.find((x) => x.id === r.contestantId)
+        const contestantAreaIds = c?.areaIds || []
+        return contestantAreaIds.includes(area.id)
+      })
+      return { area, list: filtered }
+    }).filter(({ list: l }) => l.length > 0)
+    return { supremeDivision: sd, list, optionalLists }
   })
 
   function filterByDivision(list, divId) {
@@ -240,10 +223,11 @@ export default function EventScoresDivision() {
       <style>{`
         @media print {
           .no-print { display: none !important; }
-          .print-results { background: #fff !important; color: #333 !important; }
-          .print-results h1, .print-results h2, .print-results h3, .print-results h4 { color: #1a1a2e !important; }
-          .print-results p { color: #555 !important; }
-          body { background: #fff !important; }
+          .print-results { background: #fff !important; color: #333 !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .print-results h1, .print-results h2, .print-results h3, .print-results h4, .print-results h5 { color: #1a1a2e !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .print-results p, .print-results li, .print-results td, .print-results th, .print-results span { color: #333 !important; font-family: Arial, Helvetica, sans-serif !important; }
+          .print-results table { font-family: Arial, Helvetica, sans-serif !important; }
+          body { background: #fff !important; font-family: Arial, Helvetica, sans-serif !important; }
         }
       `}</style>
 
@@ -274,15 +258,32 @@ export default function EventScoresDivision() {
             <p style={{ fontSize: 14, color: '#fff', margin: '0 0 24px 0' }}>
               Combined rankings for contestants opted into supreme divisions (from multiple age groups).
             </p>
-            {supremeDivisionResults.map(({ supremeDivision, list }) =>
-              list.length > 0 ? (
+            {supremeDivisionResults.map(({ supremeDivision, list, optionalLists }) =>
+              list.length > 0 || optionalLists.length > 0 ? (
                 <div key={supremeDivision.id} style={{ marginBottom: 32 }}>
                   <h3 style={{ margin: '0 0 16px 0', fontSize: 18, color: '#fff' }}>{supremeDivision.name}</h3>
-                  {renderList(list)}
+                  {list.length > 0 && (
+                    <>
+                      <h4 style={{ margin: '0 0 12px 0', fontSize: 16, color: '#fff' }}>Overall (mandatory areas)</h4>
+                      {renderList(list)}
+                    </>
+                  )}
+                  {optionalLists.length > 0 && (
+                    <div style={{ marginTop: 24 }}>
+                      <h4 style={{ margin: '0 0 12px 0', fontSize: 16, color: '#fff' }}>Optional competition</h4>
+                      <p style={{ fontSize: 14, color: '#fff', margin: '0 0 12px 0' }}>Only contestants checked as optionals and supreme appear below.</p>
+                      {optionalLists.map(({ area, list: optList }) => (
+                        <div key={area.id} style={{ marginBottom: 20 }}>
+                          <h5 style={{ margin: '0 0 8px 0', fontSize: 15, color: '#fff' }}>{area.name}</h5>
+                          {renderList(optList)}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : null
             )}
-            {!supremeDivisionResults.some((s) => s.list.length > 0) && (
+            {!supremeDivisionResults.some((s) => s.list.length > 0 || (s.optionalLists || []).some((ol) => ol.list.length > 0)) && (
               <p style={{ color: '#fff' }}>No supreme division results yet.</p>
             )}
           </>

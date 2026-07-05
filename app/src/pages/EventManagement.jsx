@@ -1,10 +1,28 @@
-import { useContext, useState } from 'react'
+import { useContext, useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { EventDetailContext } from '../EventDetailContext'
 import { getCriteriaList } from '../criteriaUtils'
 
 export default function EventManagement() {
   const ctx = useContext(EventDetailContext)
+  const [supremeForm, setSupremeForm] = useState({ name: '', divisionIds: [] })
+  const [supremeRenameId, setSupremeRenameId] = useState(null)
+  const [supremeRenameValue, setSupremeRenameValue] = useState('')
+  const [divisionRenameId, setDivisionRenameId] = useState(null)
+  const [divisionRenameValue, setDivisionRenameValue] = useState('')
+  const [expandedSection, setExpandedSection] = useState(null)
+  const [searchDivisions, setSearchDivisions] = useState('')
+  const [searchSupreme, setSearchSupreme] = useState('')
+  const [searchAreas, setSearchAreas] = useState('')
+
+  useEffect(() => {
+    if (!ctx) return
+    const hasLocalDirty =
+      supremeForm.name || (supremeForm.divisionIds && supremeForm.divisionIds.length > 0) ||
+      divisionRenameValue || supremeRenameValue
+    ctx.setDirty(!!hasLocalDirty)
+  }, [ctx, supremeForm.name, supremeForm.divisionIds, divisionRenameValue, supremeRenameValue])
+
   if (!ctx) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>EventManagement must be used within EventDetailLayout.</div>
 
   const {
@@ -52,12 +70,13 @@ export default function EventManagement() {
     MAX_CRITERIA_PER_AREA,
   } = ctx
 
-  const [supremeForm, setSupremeForm] = useState({ name: '', divisionIds: [] })
-  const [supremeRenameId, setSupremeRenameId] = useState(null)
-  const [supremeRenameValue, setSupremeRenameValue] = useState('')
-  const [divisionRenameId, setDivisionRenameId] = useState(null)
-  const [divisionRenameValue, setDivisionRenameValue] = useState('')
-  const [expandedSection, setExpandedSection] = useState(null)
+  const filterList = (list, q, getText) =>
+    !q?.trim() ? list : list.filter((x) => (getText(x) || '').toLowerCase().includes(q.trim().toLowerCase()))
+  const sortedDivisions = [...(divisions || [])].sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+  const sortedSupreme = [...(supremeDivisions || [])].sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+  const filteredDivisions = filterList(sortedDivisions, searchDivisions, (d) => d.name)
+  const filteredSupreme = filterList(sortedSupreme, searchSupreme, (sd) => sd.name)
+  const filteredAreas = filterList([...(areas || [])].sort((a, b) => (a.order ?? 999) - (b.order ?? 999)), searchAreas, (a) => a.name)
 
   const iconSize = 28
   const sectionCards = [
@@ -117,7 +136,7 @@ export default function EventManagement() {
     <div style={{ padding: 'clamp(12px, 4vw, 24px)', maxWidth: 800, margin: '0 auto', textAlign: 'center', color: '#fff', width: '100%' }}>
       <button
         onClick={() => navigate(`/director/event/${eventId}`)}
-        style={{ padding: '8px 16px', marginBottom: 24, background: '#f0f0f0', color: 'rgba(255,255,255,0.95)', border: 'none', borderRadius: 8, cursor: 'pointer' }}
+        style={{ padding: '8px 16px', marginBottom: 24, background: 'rgba(255,255,255,0.9)', color: '#1a1a2e', border: '1px solid rgba(201,162,39,0.4)', borderRadius: 8, cursor: 'pointer', fontWeight: 500 }}
       >
         ← Back to event
       </button>
@@ -139,7 +158,7 @@ export default function EventManagement() {
                 padding: 'clamp(18px, 4vw, 24px) clamp(16px, 4vw, 24px)',
                 fontSize: 'clamp(14px, 2.5vw, 16px)',
                 fontWeight: 600,
-                color: '#fff',
+                color: isExpanded ? '#fff' : '#1a1428',
                 background: isExpanded ? 'var(--ch-gold-dark)' : 'var(--ch-gold-light)',
                 border: '2px solid var(--ch-gold-dark)',
                 borderRadius: 14,
@@ -167,11 +186,23 @@ export default function EventManagement() {
           />
           <button type="submit" disabled={saving} style={btnPrimary}>Add division</button>
         </form>
+        {divisions.length > 5 && (
+          <input
+            type="search"
+            placeholder="Filter divisions…"
+            value={searchDivisions}
+            onChange={(e) => setSearchDivisions(e.target.value)}
+            style={{ width: '100%', marginBottom: 12, ...inputStyle }}
+          />
+        )}
         {divisions.length === 0 ? (
           <p style={{ color: 'rgba(255,255,255,0.95)' }}>No divisions yet. Add divisions to assign contestants and judges.</p>
         ) : (
           <ul style={{ listStyle: 'none', padding: 0 }}>
-            {[...divisions].sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).map((d, i, arr) => {
+            {filteredDivisions.map((d) => {
+              const sorted = sortedDivisions
+              const i = sorted.findIndex((x) => x.id === d.id)
+              const arr = sorted
               const isDivisionRenaming = divisionRenameId === d.id
               return (
               <li key={d.id} style={{ padding: '12px 0', borderBottom: '1px solid #eee', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -217,7 +248,7 @@ export default function EventManagement() {
                       <button
                         type="button"
                         onClick={() => { setDivisionRenameId(null); setDivisionRenameValue(''); }}
-                        style={{ padding: '8px 16px', background: '#e0e0e0', color: 'rgba(255,255,255,0.95)', border: 'none', borderRadius: 8, cursor: 'pointer' }}
+                        style={{ padding: '8px 16px', background: '#e0e0e0', color: '#333', border: 'none', borderRadius: 8, cursor: 'pointer' }}
                       >
                         Cancel
                       </button>
@@ -228,8 +259,8 @@ export default function EventManagement() {
                   {!isDivisionRenaming && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.95)' }}>Order:</span>
-                    <button type="button" onClick={() => moveDivisionOrder(d.id, 'up')} disabled={i === 0} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', border: 'none', borderRadius: 4, cursor: i === 0 ? 'not-allowed' : 'pointer' }}>↑</button>
-                    <button type="button" onClick={() => moveDivisionOrder(d.id, 'down')} disabled={i === arr.length - 1} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', border: 'none', borderRadius: 4, cursor: i === arr.length - 1 ? 'not-allowed' : 'pointer' }}>↓</button>
+                    <button type="button" onClick={() => moveDivisionOrder(d.id, 'up')} disabled={i === 0} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', color: '#333', border: 'none', borderRadius: 4, cursor: i === 0 ? 'not-allowed' : 'pointer' }}>↑</button>
+                    <button type="button" onClick={() => moveDivisionOrder(d.id, 'down')} disabled={i === arr.length - 1} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', color: '#333', border: 'none', borderRadius: 4, cursor: i === arr.length - 1 ? 'not-allowed' : 'pointer' }}>↓</button>
                     <button type="button" onClick={() => { setDivisionRenameId(d.id); setDivisionRenameValue(d.name || ''); }} style={{ padding: '8px 16px', background: '#555', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Rename</button>
                     <button type="button" onClick={() => removeDivision(d.id)} style={btnDanger}>Remove</button>
                   </div>
@@ -322,8 +353,18 @@ export default function EventManagement() {
             {supremeDivisions.length === 0 ? (
               <p style={{ color: 'rgba(255,255,255,0.95)' }}>No supreme divisions yet.</p>
             ) : (
-              <ul style={{ listStyle: 'none', padding: 0 }}>
-                {[...supremeDivisions].sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).map((sd, i, arr) => {
+              <>
+                {supremeDivisions.length > 5 && (
+                  <input
+                    type="search"
+                    placeholder="Filter supreme divisions…"
+                    value={searchSupreme}
+                    onChange={(e) => setSearchSupreme(e.target.value)}
+                    style={{ width: '100%', marginBottom: 12, ...inputStyle }}
+                  />
+                )}
+                <ul style={{ listStyle: 'none', padding: 0 }}>
+                {filteredSupreme.map((sd, i, arr) => {
                   const linkedNames = (sd.divisionIds || [])
                     .map((id) => divisions.find((d) => d.id === id)?.name)
                     .filter(Boolean)
@@ -372,7 +413,7 @@ export default function EventManagement() {
                             <button
                               type="button"
                               onClick={() => { setSupremeRenameId(null); setSupremeRenameValue(''); }}
-                              style={{ padding: '8px 16px', background: '#e0e0e0', color: 'rgba(255,255,255,0.95)', border: 'none', borderRadius: 8, cursor: 'pointer' }}
+                              style={{ padding: '8px 16px', background: '#e0e0e0', color: '#333', border: 'none', borderRadius: 8, cursor: 'pointer' }}
                             >
                               Cancel
                             </button>
@@ -389,8 +430,8 @@ export default function EventManagement() {
                       {!isRenaming && (
                         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                           <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.95)' }}>Order:</span>
-                          <button type="button" onClick={() => moveSupremeDivisionOrder(sd.id, 'up')} disabled={i === 0} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', border: 'none', borderRadius: 4, cursor: i === 0 ? 'not-allowed' : 'pointer' }}>↑</button>
-                          <button type="button" onClick={() => moveSupremeDivisionOrder(sd.id, 'down')} disabled={i === arr.length - 1} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', border: 'none', borderRadius: 4, cursor: i === arr.length - 1 ? 'not-allowed' : 'pointer' }}>↓</button>
+                          <button type="button" onClick={() => moveSupremeDivisionOrder(sd.id, 'up')} disabled={i === 0} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', color: '#333', border: 'none', borderRadius: 4, cursor: i === 0 ? 'not-allowed' : 'pointer' }}>↑</button>
+                          <button type="button" onClick={() => moveSupremeDivisionOrder(sd.id, 'down')} disabled={i === arr.length - 1} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', color: '#333', border: 'none', borderRadius: 4, cursor: i === arr.length - 1 ? 'not-allowed' : 'pointer' }}>↓</button>
                           <button
                             type="button"
                             onClick={() => { setSupremeRenameId(sd.id); setSupremeRenameValue(sd.name || ''); }}
@@ -407,6 +448,7 @@ export default function EventManagement() {
                   )
                 })}
               </ul>
+              </>
             )}
           </>
         )}
@@ -477,7 +519,7 @@ export default function EventManagement() {
           <p style={{ color: 'rgba(255,255,255,0.95)', marginTop: 16 }}>No contestants yet.</p>
         ) : (
           <p style={{ marginTop: 16 }}>
-            <Link to={`/director/event/${eventId}/contestants`} style={{ color: '#1a1a2e', fontWeight: 600, textDecoration: 'underline' }}>
+            <Link to={`/director/event/${eventId}/contestants`} style={{ color: '#fff', fontWeight: 600, textDecoration: 'underline' }}>
               View contestants ({contestants.length}) →
             </Link>
           </p>
@@ -502,16 +544,24 @@ export default function EventManagement() {
           <p style={{ color: 'rgba(255,255,255,0.95)' }}>No areas yet.</p>
         ) : (
           <div>
+            {areas.length > 5 && (
+              <input
+                type="search"
+                placeholder="Filter areas…"
+                value={searchAreas}
+                onChange={(e) => setSearchAreas(e.target.value)}
+                style={{ width: '100%', marginBottom: 12, ...inputStyle }}
+              />
+            )}
             {(() => {
-              const sortedAreas = [...areas].sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
-              return sortedAreas.map((area, i) => (
+              return filteredAreas.map((area, i) => (
               <div key={area.id} style={{ marginBottom: 24, padding: 16, background: 'rgba(255,255,255,0.08)', borderRadius: 12, border: '1px solid rgba(201,162,39,0.2)', overflow: 'hidden', minWidth: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
                   <h3 style={{ margin: 0 }}>{area.name}</h3>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
                     <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.95)' }}>Order:</span>
-                    <button type="button" onClick={() => moveAreaOrder(area.id, 'up')} disabled={i === 0} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', border: 'none', borderRadius: 4, cursor: i === 0 ? 'not-allowed' : 'pointer' }}>↑</button>
-                    <button type="button" onClick={() => moveAreaOrder(area.id, 'down')} disabled={i === sortedAreas.length - 1} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', border: 'none', borderRadius: 4, cursor: i === sortedAreas.length - 1 ? 'not-allowed' : 'pointer' }}>↓</button>
+                    <button type="button" onClick={() => moveAreaOrder(area.id, 'up')} disabled={i === 0} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', color: '#333', border: 'none', borderRadius: 4, cursor: i === 0 ? 'not-allowed' : 'pointer' }}>↑</button>
+                    <button type="button" onClick={() => moveAreaOrder(area.id, 'down')} disabled={i === filteredAreas.length - 1} style={{ padding: '4px 8px', fontSize: 12, background: '#e0e0e0', color: '#333', border: 'none', borderRadius: 4, cursor: i === filteredAreas.length - 1 ? 'not-allowed' : 'pointer' }}>↓</button>
                     <label style={{ fontSize: 14, color: 'rgba(255,255,255,0.95)' }}>Weight (0–1):</label>
                     <input
                       type="number"

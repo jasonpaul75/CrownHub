@@ -5,8 +5,7 @@
 import { useContext, useState, useEffect, useCallback, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
-  doc, getDoc, getDocs, collection, addDoc, setDoc, onSnapshot, updateDoc,
-  arrayUnion, arrayRemove, query, where,
+  doc, getDoc, getDocs, collection, addDoc, setDoc, onSnapshot, query, where,
 } from 'firebase/firestore'
 import { auth, db } from '../firebase'
 import { EventDetailContext } from '../EventDetailContext'
@@ -22,13 +21,12 @@ export default function EventMessages() {
   const navigate = useNavigate()
   const ctx = useContext(EventDetailContext)
   const event = ctx?.event
-  const { keysReady, keyError, encryptFor, decryptForMe } = useMessaging()
+  const { keysReady, keyError } = useMessaging()
   const [followers, setFollowers] = useState([])
   const [groups, setGroups] = useState([])
   const [contestants, setContestants] = useState([])
   const [judges, setJudges] = useState([])
   const [usersMap, setUsersMap] = useState({})
-  const [loading, setLoading] = useState(true)
   const [activeTab, setActiveTab] = useState('message') // 'message' | 'groups'
   const [messageText, setMessageText] = useState('')
   const [sending, setSending] = useState(false)
@@ -69,7 +67,6 @@ export default function EventMessages() {
     getDocs(collection(db, 'events', eventId, 'judges')).then((s) =>
       setJudges(s.docs.map((d) => ({ id: d.id, ...d.data() })))
     )
-    setLoading(false)
     return () => {
       unsubF()
       unsubG()
@@ -311,6 +308,9 @@ export default function EventMessages() {
         moderatorId,
         contestantIds: groupForm.contestantIds || [],
         createdAt: new Date().toISOString(),
+      })
+      await setDoc(doc(db, 'events', eventId, 'groupModeratorIds', moderatorId), {
+        assignedAt: new Date().toISOString(),
       })
       setGroupForm({ name: '', moderatorId: '', contestantIds: [] })
       setMsgSuccess('Group created.')

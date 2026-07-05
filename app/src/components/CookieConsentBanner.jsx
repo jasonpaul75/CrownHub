@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { hasConsentDecision, acceptAll, rejectNonEssential } from '../lib/cookieConsent'
 import { initAnalyticsIfConsented } from '../firebase'
-import { gold, goldLight, cardGlass } from '../theme'
+import { gold, goldLight } from '../theme'
 
 const bannerStyle = {
   position: 'fixed',
@@ -10,7 +10,7 @@ const bannerStyle = {
   left: 0,
   right: 0,
   zIndex: 10000,
-  padding: 'clamp(16px, 4vw, 24px)',
+  padding: 'clamp(16px, 4vw, 24px) clamp(16px, 4vw, 24px) calc(clamp(16px, 4vw, 24px) + env(safe-area-inset-bottom, 0px))',
   background: 'linear-gradient(to top, rgba(15,10,26,0.98) 0%, rgba(25,15,45,0.95) 100%)',
   borderTop: `2px solid ${gold}`,
   boxShadow: '0 -4px 24px rgba(0,0,0,0.3)',

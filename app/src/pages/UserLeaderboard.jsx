@@ -94,7 +94,6 @@ export default function UserLeaderboard() {
           borderRadius: 12,
           background: 'rgba(0,0,0,0.2)',
           color: '#fff',
-          outline: 'none',
           boxSizing: 'border-box',
           marginBottom: 24,
         }}

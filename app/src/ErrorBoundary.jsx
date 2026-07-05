@@ -7,6 +7,10 @@ export default class ErrorBoundary extends Component {
     return { error }
   }
 
+  componentDidCatch(error, info) {
+    console.error('Crown Hub render error:', error, info?.componentStack)
+  }
+
   render() {
     if (this.state.error) {
       return (

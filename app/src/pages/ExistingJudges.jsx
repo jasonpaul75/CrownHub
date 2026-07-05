@@ -5,8 +5,10 @@ import { auth, db } from '../firebase'
 import { signOut } from 'firebase/auth'
 import { useDirectorContext } from '../DirectorContext'
 import { DirectorUpgradePrompt } from './DirectorPaywall'
+import { useToast } from '../context/ToastContext'
 
 export default function ExistingJudges() {
+  const { showToast } = useToast()
   const navigate = useNavigate()
   const { hasEventAccess } = useDirectorContext()
   const [events, setEvents] = useState([])
@@ -75,7 +77,7 @@ export default function ExistingJudges() {
           },
         }
       })
-      setMessage(`"${judgeName}" added to ${ev?.name || 'event'}.`)
+      showToast(`"${judgeName}" added to ${ev?.name || 'event'}.`)
     } catch (err) {
       setMessage(err.message || 'Could not add judge to event.')
     }

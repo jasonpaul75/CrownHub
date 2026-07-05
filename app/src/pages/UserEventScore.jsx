@@ -3,6 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { doc, getDoc, collection, getDocs } from 'firebase/firestore'
 import { auth, db, functions, httpsCallable } from '../firebase'
 import { signOut } from 'firebase/auth'
+import { useToast } from '../context/ToastContext'
+import SkeletonLoader from '../components/SkeletonLoader'
 import { cardGlass } from '../theme'
 
 const DEFAULT_VOTES_PER_USER = 5
@@ -19,6 +21,7 @@ export default function UserEventScore() {
   const [saving, setSaving] = useState(false)
 
   const userId = auth.currentUser?.uid
+  const { showToast } = useToast()
   const votesPerUser = event?.votesPerUser ?? DEFAULT_VOTES_PER_USER
   const totalAvailable = votesPerUser + eventCredits
   const totalUsed = Object.values(myVotes).reduce((s, n) => s + (n || 0), 0)
@@ -60,7 +63,9 @@ export default function UserEventScore() {
         } else {
           setMyVotes({})
         }
-        setEventCredits(eventData.votingEnabled && creditsSnap?.exists ? (creditsSnap.data().credits || 0) : 0)
+        const hasCreditsDoc = creditsSnap && (typeof creditsSnap.exists === 'function' ? creditsSnap.exists() : creditsSnap.exists)
+        const creditsData = hasCreditsDoc && creditsSnap.data ? creditsSnap.data() : null
+        setEventCredits(eventData.votingEnabled && creditsData ? (creditsData.credits ?? 0) : 0)
       } catch (e) {
         setMessage(e.message || 'Could not load.')
       }
@@ -127,18 +132,26 @@ export default function UserEventScore() {
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
       })
       if (data?.eventCredits !== undefined) setEventCredits(data.eventCredits)
-      setMessage('Votes saved! Your votes contribute to the audience leaderboard.')
+      showToast('Votes saved! Your votes contribute to the audience leaderboard.')
     } catch (err) {
       setMessage(err.message || 'Could not save votes.')
     }
     setSaving(false)
   }
 
-  const btnStyle = { padding: '10px 20px', background: '#1a1a2e', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 16 }
   const saveBtnStyle = { padding: '10px 20px', background: '#e5c76b', color: '#000', border: '2px solid #a67c00', borderRadius: 8, cursor: 'pointer', fontSize: 16, fontWeight: 600 }
   const btnSecondary = { padding: '8px 16px', background: 'rgba(255,255,255,0.2)', color: '#fff', border: '1px solid rgba(255,255,255,0.5)', borderRadius: 8, cursor: 'pointer' }
 
-  if (loading) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Loading…</div>
+  if (loading) return (
+    <div style={{ padding: 24, maxWidth: 560, margin: '0 auto', color: '#fff' }}>
+      <div style={{ ...cardGlass, padding: 20, marginBottom: 24, borderRadius: 20 }}>
+        <SkeletonLoader variant="list" lines={3} />
+        <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {[1, 2, 3, 4, 5].map((i) => <div key={i} className="ch-skeleton" style={{ height: 60, borderRadius: 12 }} />)}
+        </div>
+      </div>
+    </div>
+  )
   if (!event) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Event not found.</div>
   if (!event.votingEnabled) {
     return (
@@ -238,21 +251,28 @@ export default function UserEventScore() {
                     gap: 12,
                   }}
                 >
-                  <div style={{ position: 'relative' }}>
-                    {c.photoUrl ? (
-                      <img src={c.photoUrl} alt="" style={{ width: 96, height: 96, borderRadius: '50%', objectFit: 'cover', border: '3px solid rgba(201,162,39,0.4)' }} />
-                    ) : (
-                      <div style={{ width: 96, height: 96, borderRadius: '50%', background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '3px solid rgba(201,162,39,0.4)' }}>
-                        <span style={{ fontSize: 28, color: 'rgba(255,255,255,0.9)', fontWeight: 600 }}>{(c.name || '?')[0]}</span>
-                      </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/user/event/${eventId}/contestant/${c.id}`)}
+                    style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}
+                    title="View profile"
+                  >
+                    <div style={{ position: 'relative' }}>
+                      {c.photoUrl ? (
+                        <img src={c.photoUrl} alt="" style={{ width: 96, height: 96, borderRadius: '50%', objectFit: 'cover', border: '3px solid rgba(201,162,39,0.4)' }} />
+                      ) : (
+                        <div style={{ width: 96, height: 96, borderRadius: '50%', background: 'rgba(255,255,255,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '3px solid rgba(201,162,39,0.4)' }}>
+                          <span style={{ fontSize: 28, color: 'rgba(255,255,255,0.9)', fontWeight: 600 }}>{(c.name || '?')[0]}</span>
+                        </div>
+                      )}
+                    </div>
+                    {!c.photoUrl && (
+                      <span style={{ fontSize: 14, fontWeight: 600, color: '#fff', textAlign: 'center' }}>{firstName}</span>
                     )}
-                  </div>
-                  {!c.photoUrl && (
-                    <span style={{ fontSize: 14, fontWeight: 600, color: '#fff', textAlign: 'center' }}>{firstName}</span>
-                  )}
-                  {c.photoUrl && (
-                    <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.9)', textAlign: 'center' }}>{c.number != null && c.number !== '' ? `#${c.number}` : c.name}</span>
-                  )}
+                    {c.photoUrl && (
+                      <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.9)', textAlign: 'center' }}>{c.number != null && c.number !== '' ? `#${c.number}` : c.name}</span>
+                    )}
+                  </button>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <button
                       type="button"

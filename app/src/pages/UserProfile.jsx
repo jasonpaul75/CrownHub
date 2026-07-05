@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import {
-  doc, getDoc, setDoc, collectionGroup, query, where, getDocs, onSnapshot, addDoc, collection, updateDoc, deleteDoc, arrayUnion, arrayRemove, limit, orderBy,
+  doc, getDoc, setDoc, collectionGroup, query, where, getDocs, onSnapshot, addDoc, collection, updateDoc, deleteDoc, arrayUnion, arrayRemove, limit,
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage'
 import { auth, db, storage } from '../firebase'
@@ -9,6 +9,7 @@ import { cardGlass, gold, goldLight, goldDark, fontSerif } from '../theme'
 import { getBusinessTypeLabel } from '../lib/vendorBusinessTypes'
 import ReportButton from '../components/ReportButton'
 import { useMessaging } from '../context/MessagingContext'
+import { useToast } from '../context/ToastContext'
 
 const ACCEPT_MEDIA = 'image/*,video/*'
 
@@ -134,6 +135,7 @@ export default function UserProfile() {
   const currentUserId = auth.currentUser?.uid
   const isOwner = currentUserId === userId
   const { keysReady } = useMessaging()
+  const { showToast } = useToast()
 
   const [profile, setProfile] = useState(null)
   const [privateData, setPrivateData] = useState(null)
@@ -294,7 +296,6 @@ export default function UserProfile() {
             if (n > 0) totalVotes += n
           })
         })
-        setScoreTally(null)
         setVoteCount(totalVotes)
       } catch (e) {
         console.error(e)
@@ -620,14 +621,26 @@ export default function UserProfile() {
   }
 
   async function handleDeletePost(post) {
-    if (!post._ref) return
+    const postRef = post._ref ?? (post.isUserPost
+      ? doc(db, 'users', userId, 'posts', post.id)
+      : post.eventId
+        ? doc(db, 'events', post.eventId, 'posts', post.id)
+        : null)
+    if (!postRef) {
+      showToast('Could not delete post.', 'error')
+      return
+    }
     setDeletingPostId(post.id)
+    setPostMenuOpen(null)
     try {
-      await deleteDoc(post._ref)
-      setPosts((prev) => prev.filter((p) => p.id !== post.id))
-      setPostMenuOpen(null)
+      await deleteDoc(postRef)
+      setPosts((prev) => prev.filter((p) => {
+        const pRef = p._ref ?? (p.isUserPost ? doc(db, 'users', userId, 'posts', p.id) : p.eventId ? doc(db, 'events', p.eventId, 'posts', p.id) : null)
+        return pRef?.path !== postRef.path
+      }))
+      showToast('Post removed.')
     } catch (err) {
-      setEditError(err.message || 'Could not delete post.')
+      showToast(err.message || 'Could not delete post.', 'error')
     }
     setDeletingPostId(null)
   }
@@ -832,8 +845,6 @@ export default function UserProfile() {
     setFollowLoading(false)
   }
 
-  const isFollowing = !isOwner && currentUserId && (profile?.friendIds || []).includes(currentUserId)
-
   const cardStyle = {
     padding: 0,
     marginBottom: 20,
@@ -842,7 +853,6 @@ export default function UserProfile() {
     borderRadius: 20,
     border: '1px solid rgba(201,162,39,0.25)',
   }
-  const btnSecondary = { padding: '8px 16px', background: 'rgba(255,255,255,0.2)', color: '#fff', border: '1px solid rgba(255,255,255,0.5)', borderRadius: 8, cursor: 'pointer' }
   const box = { padding: 24, marginBottom: 24, ...cardGlass, borderRadius: 20 }
   const iconBtn = { background: 'none', border: 'none', color: 'rgba(255,255,255,0.9)', cursor: 'pointer', padding: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }
   if (loading) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Loading…</div>
@@ -883,7 +893,6 @@ export default function UserProfile() {
               background: 'transparent',
               border: 'none',
               color: '#fff',
-              outline: 'none',
             }}
           />
         </div>
@@ -1179,7 +1188,7 @@ export default function UserProfile() {
                 {taggedUsers.map((t) => (
                   <span key={t.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', background: 'rgba(201,162,39,0.25)', borderRadius: 999, fontSize: 13, color: gold }}>
                     @{t.username}
-                    <button type="button" onClick={() => removeTag(t.id)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, fontSize: 16, lineHeight: 1 }} aria-label={`Remove @${t.username}`}>×</button>
+                    <button type="button" onClick={() => removeTag(t.id)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: 8, margin: -8, minWidth: 44, minHeight: 44, fontSize: 16, lineHeight: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} aria-label={`Remove @${t.username}`}>×</button>
                   </span>
                 ))}
               </div>
@@ -1193,7 +1202,7 @@ export default function UserProfile() {
                     ) : (
                       <img src={URL.createObjectURL(file)} alt="" style={{ width: 80, height: 80, objectFit: 'cover', borderRadius: 8 }} />
                     )}
-                    <button type="button" onClick={() => removeMedia(i)} style={{ position: 'absolute', top: -6, right: -6, width: 22, height: 22, borderRadius: '50%', background: 'rgba(200,0,0,0.9)', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 14, lineHeight: 1 }} aria-label="Remove">×</button>
+                    <button type="button" onClick={() => removeMedia(i)} style={{ position: 'absolute', top: -8, right: -8, width: 44, height: 44, minWidth: 44, minHeight: 44, borderRadius: '50%', background: 'rgba(200,0,0,0.9)', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 18, lineHeight: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }} aria-label="Remove media">×</button>
                   </div>
                 ))}
               </div>

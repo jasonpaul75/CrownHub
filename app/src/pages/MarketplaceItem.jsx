@@ -272,7 +272,7 @@ export default function MarketplaceItem() {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 8 }}>
             <h1 style={{ margin: 0, fontFamily: fontSerif, fontSize: 26, color: goldLight, flex: 1 }}>{item.name}</h1>
             {currentUserId && (
-              <button type="button" onClick={handleToggleFavorite} disabled={togglingFavorite} aria-label={favoriteIds.includes(`${sellerId}_${itemId}`) ? 'Remove from favorites' : 'Add to favorites'} style={{ flexShrink: 0, width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'rgba(255,255,255,0.1)', color: favoriteIds.includes(`${sellerId}_${itemId}`) ? '#e74c3c' : 'rgba(255,255,255,0.8)', cursor: 'pointer', fontSize: 20 }}>{favoriteIds.includes(`${sellerId}_${itemId}`) ? '♥' : '♡'}</button>
+              <button type="button" onClick={handleToggleFavorite} disabled={togglingFavorite} aria-label={favoriteIds.includes(`${sellerId}_${itemId}`) ? 'Remove from favorites' : 'Add to favorites'} style={{ flexShrink: 0, width: 48, height: 48, minWidth: 48, minHeight: 48, borderRadius: '50%', border: 'none', background: 'rgba(255,255,255,0.1)', color: favoriteIds.includes(`${sellerId}_${itemId}`) ? '#e74c3c' : 'rgba(255,255,255,0.8)', cursor: 'pointer', fontSize: 20 }}>{favoriteIds.includes(`${sellerId}_${itemId}`) ? '♥' : '♡'}</button>
             )}
           </div>
           <p style={{ margin: '0 0 16px', fontSize: 18, color: gold, fontWeight: 700 }}>

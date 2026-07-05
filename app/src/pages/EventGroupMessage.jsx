@@ -2,7 +2,7 @@
  * Group messaging: director or group moderator sends E2EE message to group members.
  * Participants = moderator + contestants with linkedUserId.
  */
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { doc, getDoc, getDocs, collection, addDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase'
@@ -20,7 +20,6 @@ export default function EventGroupMessage() {
   const [group, setGroup] = useState(null)
   const [event, setEvent] = useState(null)
   const [contestants, setContestants] = useState([])
-  const [usersMap, setUsersMap] = useState({})
   const [myUsername, setMyUsername] = useState('')
   const [loading, setLoading] = useState(true)
   const [messageText, setMessageText] = useState('')
@@ -31,6 +30,7 @@ export default function EventGroupMessage() {
   const directorId = event?.directorId
   const isDirector = auth.currentUser?.uid === directorId
   const isModerator = group?.moderatorId === auth.currentUser?.uid
+  const currentUserId = auth.currentUser?.uid
 
   useEffect(() => {
     if (!eventId || !groupId) return
@@ -56,8 +56,8 @@ export default function EventGroupMessage() {
     return () => { mounted = false }
   }, [eventId, groupId])
 
-  // Resolve participant user IDs and load usernames
-  const participantIds = (() => {
+  // Resolve participant user IDs (excluding self) for E2EE send
+  const participantIds = useMemo(() => {
     if (!group) return []
     const ids = new Set()
     if (group.moderatorId) ids.add(group.moderatorId)
@@ -65,20 +65,8 @@ export default function EventGroupMessage() {
     contestants
       .filter((c) => groupContestantIds.includes(c.id) && c.linkedUserId)
       .forEach((c) => ids.add(c.linkedUserId))
-    return [...ids].filter((id) => id !== auth.currentUser?.uid)
-  })()
-
-  useEffect(() => {
-    if (participantIds.length === 0) return
-    Promise.all(participantIds.map((id) => getDoc(doc(db, 'users', id))))
-      .then((snaps) => {
-        const map = {}
-        snaps.forEach((s, i) => {
-          if (s.exists()) map[participantIds[i]] = s.data()
-        })
-        setUsersMap(map)
-      })
-  }, [participantIds.join(',')])
+    return [...ids].filter((id) => id !== currentUserId)
+  }, [group, contestants, currentUserId])
 
   async function handleSend() {
     const text = (messageText || '').trim()

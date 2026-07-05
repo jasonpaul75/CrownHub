@@ -30,4 +30,4 @@ Directors can set up judge scoring stations on separate devices (tablets, laptop
 5. The judge uses the scoring UI — no login required
 6. Scores are saved with the judge's identity (event judge doc id)
 
-Links expire after 24 hours. Generate a new link if needed.
+Links are reusable. Judges can close the tab, take a break, and reopen the same link anytime — no need to generate a new one.

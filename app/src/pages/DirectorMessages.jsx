@@ -2,7 +2,7 @@
  * Director-level messages: DMs to users, with Compose by username or first+last name.
  * E2EE via MessagingContext.
  */
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   collection, query, where, getDocs, onSnapshot, addDoc, orderBy, limit,

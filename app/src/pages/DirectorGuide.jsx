@@ -4,6 +4,7 @@ import { cardGlass, btnSecondary } from '../theme'
 const box = { marginBottom: 24, padding: 24, ...cardGlass, borderRadius: 20, textAlign: 'left' }
 const navBtn = { ...btnSecondary, fontSize: 14, padding: '8px 16px' }
 const tocItem = { display: 'block', marginBottom: 8, color: 'rgba(255,255,255,0.9)', textDecoration: 'none', fontSize: 14 }
+const linkStyle = { color: 'var(--ch-gold-light)', textDecoration: 'underline' }
 
 export default function DirectorGuide() {
   const navigate = useNavigate()

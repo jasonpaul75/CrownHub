@@ -2,6 +2,8 @@
 
 This guide walks you through turning on App Check for Crown Hub. Do the steps in order.
 
+**Important:** The app treats App Check as **OFF by default** (same as older builds without it). Putting only `VITE_APP_CHECK_RECAPTCHA_SITE_KEY` in `.env` is **not** enough — nothing runs until you set **`VITE_ENABLE_APP_CHECK=true`**. That way a half-finished GCP setup does not break judging.
+
 ---
 
 ## Step 1: Get a reCAPTCHA v3 Site Key
@@ -30,17 +32,21 @@ This guide walks you through turning on App Check for Crown Hub. Do the steps in
 3. Find the file named `.env`.
    - If it **doesn’t exist:** Create a new file named exactly `.env` (nothing before the dot).
    - If it **exists:** Open it.
-4. Add this line (replace `PASTE_YOUR_KEY_HERE` with the key you copied in Step 1):
+4. Add these lines (replace `PASTE_YOUR_KEY_HERE` with the key you copied in Step 1):
 
    ```
+   VITE_ENABLE_APP_CHECK=true
    VITE_APP_CHECK_RECAPTCHA_SITE_KEY=PASTE_YOUR_KEY_HERE
    ```
 
-   Example (your key will be different):
+   Example:
 
    ```
+   VITE_ENABLE_APP_CHECK=true
    VITE_APP_CHECK_RECAPTCHA_SITE_KEY=6LcAbCdEfGhIjKlMnOpQrStUvWxYz1234567
    ```
+
+   **Leaving out `VITE_ENABLE_APP_CHECK=true` means App Check stays off** — the judging portal behaves like builds before App Check.
 
 5. Save the file.
 
@@ -60,7 +66,7 @@ This guide walks you through turning on App Check for Crown Hub. Do the steps in
 
 ---
 
-## Step 4: Restart Your Dev Server
+## Step 4: Restart Your Dev Server and Verify
 
 1. If your app is running, stop it (Ctrl+C in the terminal).
 2. In a terminal, go to the `app` folder:
@@ -76,9 +82,13 @@ This guide walks you through turning on App Check for Crown Hub. Do the steps in
    ```
 
 4. Open your app in the browser (e.g. http://localhost:5173).
-5. Use the app as normal for a minute — sign in, browse a page or two.
-6. Go back to Firebase Console → App Check.
-7. After a few minutes you should see **Verified requests** going up (not stuck at 0%).
+5. Open the browser **Developer Console** (F12 → Console tab).
+6. With `VITE_ENABLE_APP_CHECK=true`, you should see a console line like `[App Check] Initialized (reCAPTCHA v3)...` — that means it's working.
+7. Use the app as normal for a minute — sign in, browse a page or two.
+8. Go back to Firebase Console → App Check.
+9. After a few minutes you should see **Verified requests** going up (not stuck at 0%).
+
+**If you see** `[App Check] Site key present but App Check not enabled...` — you have a key but not `VITE_ENABLE_APP_CHECK=true`. That is normal if you want App Check **off**.
 
 ---
 
@@ -96,6 +106,29 @@ This guide walks you through turning on App Check for Crown Hub. Do the steps in
 
 ---
 
+## Step 6: For Production Deployment
+
+Before enabling Enforcement, your live site must have the key and opt-in enabled:
+
+1. Ensure `app/.env` has **`VITE_ENABLE_APP_CHECK=true`** and **`VITE_APP_CHECK_RECAPTCHA_SITE_KEY=...`**.
+2. **Rebuild** the app (the key is baked in at build time):
+   ```bash
+   cd app
+   npm run build
+   ```
+3. Deploy: `firebase deploy` from the project root.
+4. Test the live site — use it for a few minutes.
+5. Confirm Firebase Console → App Check shows verified requests for your production domain.
+6. Only then switch Firestore/Storage/Auth from Monitoring to Enforce.
+
+If you enable Enforcement before the live site has the key in its bundle, users will get blocked.
+
+### CI / Firebase Hosting builds
+
+Both flags are inlined at **build** time. CI must set `VITE_ENABLE_APP_CHECK=true` and `VITE_APP_CHECK_RECAPTCHA_SITE_KEY` only when you deliberately turn on App Check; omit `VITE_ENABLE_APP_CHECK` to ship without it.
+
+---
+
 ## Troubleshooting
 
 | Problem | What to try |
@@ -104,6 +137,20 @@ This guide walks you through turning on App Check for Crown Hub. Do the steps in
 | Build fails / key undefined | The env variable must start with `VITE_` for Vite to expose it |
 | reCAPTCHA errors in console | Add `localhost` to your reCAPTCHA site’s domains |
 | App stops working after Enforce | Switch back to Monitoring for that service until you see verified traffic |
+| **`appCheck/initial-throttle` (~24h)** | After many 403s the SDK backs off—use another browser/device or wait, then retry. |
+| **`exchangeRecaptchaV3Token` 403** (wrong key in GCP) | **Credentials →** open the Browser key matching Firebase **`apiKey`**. Restrictions often cause this—see row below about Management API + App Check APIs. |
+| **Console: `exchangeRecaptchaV3Token` 403** (even with correct site key) | Your key may be tied to **Google Cloud / reCAPTCHA Enterprise** (admin page shows **“View in Cloud Console”**). Crown Hub supports **Enterprise** via `VITE_APP_CHECK_USE_ENTERPRISE=true` in `app/.env` (then rebuild + redeploy). In **Firebase → App Check → Web**, add **reCAPTCHA Enterprise** as a provider if Firebase asks. |
+| **Same 403 + Analytics `GetDynamicWebConfig` blocked** | In **Google Cloud → APIs & Services → Library**, enable **Firebase Management API** (and **Firebase Remote Config API**). On your **Browser API key**, add both to **API restrictions** (along with **Firebase App Check API**, **Identity Toolkit**, **Token Service**, **Firebase Installations**). Or temporarily set **Don’t restrict key** to confirm. |
+
+### Turning App Check **off** (restore “before App Check” behavior)
+
+1. In `app/.env`, **remove** the line `VITE_ENABLE_APP_CHECK=true`  
+   *(or never add it).* You can leave the reCAPTCHA site key stored for later—it is ignored unless enabled.
+2. Optionally set `VITE_DISABLE_APP_CHECK=true` to force-disable even if `VITE_ENABLE_APP_CHECK` slips into CI.
+
+3. **Rebuild** and **deploy Hosting**.
+
+**Emergency while debugging GCP:** Same as removing enable — easiest path is delete `VITE_ENABLE_APP_CHECK=true`, rebuild, deploy.
 
 ---
 
@@ -111,7 +158,7 @@ This guide walks you through turning on App Check for Crown Hub. Do the steps in
 
 - [ ] Created reCAPTCHA v3 site at recaptcha.google.com
 - [ ] Copied the Site Key
-- [ ] Added `VITE_APP_CHECK_RECAPTCHA_SITE_KEY=...` to `app/.env`
+- [ ] Added `VITE_ENABLE_APP_CHECK=true` and `VITE_APP_CHECK_RECAPTCHA_SITE_KEY=...` to `app/.env`
 - [ ] Registered web app in Firebase App Check with reCAPTCHA v3
 - [ ] Restarted `npm run dev` and used the app
 - [ ] Saw verified requests in App Check

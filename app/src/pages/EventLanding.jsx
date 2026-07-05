@@ -4,13 +4,20 @@ import { auth } from '../firebase'
 import { useDirectorContext } from '../DirectorContext'
 import { DirectorUpgradePrompt } from './DirectorPaywall'
 import { EventDetailContext } from '../EventDetailContext'
+import { useToast } from '../context/ToastContext'
+import EventSetupChecklist from '../components/EventSetupChecklist'
 
 export default function EventLanding() {
   const { eventId } = useParams()
   const navigate = useNavigate()
   const { hasEventAccess } = useDirectorContext()
+  const { showToast } = useToast()
   const ctx = useContext(EventDetailContext)
   const event = ctx?.event
+  const contestants = ctx?.contestants ?? []
+  const judges = ctx?.judges ?? []
+  const areas = ctx?.areas ?? []
+  const divisions = ctx?.divisions ?? []
 
   if (!event) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Loading event…</div>
   if (!hasEventAccess) {
@@ -146,10 +153,44 @@ export default function EventLanding() {
     transition: 'transform 0.15s, box-shadow 0.15s',
   }
 
+  const eventUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/user/event/${eventId}`
+  const copyEventLink = () => {
+    navigator.clipboard.writeText(eventUrl).then(() => showToast('Event link copied!')).catch(() => {})
+  }
+
   return (
     <div style={{ padding: 'clamp(12px, 4vw, 24px)', maxWidth: 440, margin: '0 auto', textAlign: 'center', color: '#fff', width: '100%' }}>
       <h1 style={{ marginBottom: 8, fontSize: 'clamp(1.5rem, 5vw, 2rem)', fontWeight: 600 }}>Welcome to {event.name}</h1>
-      <p style={{ marginBottom: 36, opacity: 0.9, fontSize: 'clamp(14px, 2.5vw, 16px)' }}>{event.date && `${event.date}`}{event.location ? ` · ${event.location}` : ''}</p>
+      <p style={{ marginBottom: 12, opacity: 0.9, fontSize: 'clamp(14px, 2.5vw, 16px)' }}>{event.date && `${event.date}`}{event.location ? ` · ${event.location}` : ''}</p>
+
+      <EventSetupChecklist
+        event={event}
+        contestants={contestants}
+        judges={judges}
+        areas={areas}
+        divisions={divisions}
+      />
+
+      <button
+        type="button"
+        onClick={copyEventLink}
+        style={{
+          marginBottom: 36,
+          padding: '8px 16px',
+          fontSize: 14,
+          background: 'rgba(255,255,255,0.15)',
+          color: '#fff',
+          border: '1px solid rgba(255,255,255,0.3)',
+          borderRadius: 10,
+          cursor: 'pointer',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 8,
+        }}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        Copy event link
+      </button>
 
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
         {cards.map((c) => (

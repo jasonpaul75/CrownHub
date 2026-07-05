@@ -4,6 +4,7 @@ import { collection, getDocs, doc, getDoc, updateDoc, arrayUnion, arrayRemove } 
 import { auth, db } from '../firebase'
 import { signOut } from 'firebase/auth'
 import { cardGlass, gold, goldLight, goldDark, fontSerif } from '../theme'
+import SkeletonLoader from '../components/SkeletonLoader'
 
 const CROWN_SVG = (
   <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" style={{ flexShrink: 0 }}>
@@ -90,14 +91,6 @@ export default function User() {
     if (!loading && favoritedDirectorIds.length === 0 && !showLanding) setShowDiscover(true)
   }, [loading, favoritedDirectorIds.length, showLanding])
 
-  const directorIdsFromEvents = useMemo(() => {
-    const ids = new Set()
-    events.forEach((ev) => {
-      if (ev.directorId) ids.add(ev.directorId)
-    })
-    return [...ids]
-  }, [events])
-
   const directorsWithEvents = useMemo(() => {
     const byDirector = {}
     events.forEach((ev) => {
@@ -182,7 +175,16 @@ export default function User() {
 
   const displayName = firstName || 'there'
 
-  if (loading) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>Loading…</div>
+  if (loading) return (
+    <div style={{ padding: 24, maxWidth: 600, margin: '0 auto', color: '#fff' }}>
+      <div style={{ ...cardGlass, padding: 20, marginBottom: 24, borderRadius: 20 }}>
+        <SkeletonLoader variant="list" lines={4} />
+        <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {[1, 2, 3].map((i) => <div key={i} className="ch-skeleton" style={{ height: 64, borderRadius: 12 }} />)}
+        </div>
+      </div>
+    </div>
+  )
 
   if (showLanding && !showDiscover) {
     return (
@@ -436,7 +438,6 @@ export default function User() {
             borderRadius: 12,
             background: 'rgba(0,0,0,0.2)',
             color: '#fff',
-            outline: 'none',
             boxSizing: 'border-box',
           }}
         />
@@ -458,31 +459,53 @@ export default function User() {
         >
           Your Events
         </button>
-        <button
-          onClick={() => setShowDiscover(true)}
-          style={{
-            padding: '12px 24px',
-            background: showDiscover ? goldLight : 'rgba(255,255,255,0.1)',
-            color: showDiscover ? '#1a1a2e' : 'rgba(255,255,255,0.9)',
-            border: `2px solid ${showDiscover ? goldDark : 'rgba(255,255,255,0.3)'}`,
-            borderRadius: 12,
-            cursor: 'pointer',
-            fontWeight: showDiscover ? 600 : 500,
-            fontSize: 15,
-          }}
-        >
-          Find Your Pageant
-        </button>
-      </div>
+            <button
+              onClick={() => setShowDiscover(true)}
+              style={{
+                padding: '12px 24px',
+                background: showDiscover ? goldLight : 'rgba(255,255,255,0.1)',
+                color: showDiscover ? '#1a1a2e' : 'rgba(255,255,255,0.9)',
+                border: `2px solid ${showDiscover ? goldDark : 'rgba(255,255,255,0.3)'}`,
+                borderRadius: 12,
+                cursor: 'pointer',
+                fontWeight: showDiscover ? 600 : 500,
+                fontSize: 15,
+              }}
+            >
+              Find Your Pageant
+            </button>
+            <button
+              onClick={() => navigate('/user/browse')}
+              style={{
+                padding: '12px 24px',
+                background: 'rgba(255,255,255,0.1)',
+                color: 'rgba(255,255,255,0.9)',
+                border: '2px solid rgba(255,255,255,0.3)',
+                borderRadius: 12,
+                cursor: 'pointer',
+                fontWeight: 500,
+                fontSize: 15,
+              }}
+            >
+              Browse events
+            </button>
+          </div>
 
       {!showDiscover ? (
         <>
           <h2 style={{ fontSize: 18, color: goldLight, marginBottom: 12, textAlign: 'left' }}>Your Events</h2>
           {favoritedDirectorIds.length === 0 ? (
-            <div style={boxStyle}>
-              <p style={{ margin: 0, color: 'rgba(255,255,255,0.9)' }}>
-                You haven&apos;t followed any directors yet. Go to <strong>Find Your Pageant</strong> to search and discover pageants.
+            <div style={{ ...boxStyle, padding: 32, textAlign: 'center', border: '1px dashed rgba(201,162,39,0.4)' }}>
+              <p style={{ margin: '0 0 12px 0', fontSize: 18, fontWeight: 600, color: 'rgba(255,255,255,0.95)' }}>No events yet</p>
+              <p style={{ margin: '0 0 20px 0', fontSize: 14, color: 'rgba(255,255,255,0.8)' }}>
+                Follow directors to see their events in your feed. Search pageants below and tap Save to follow.
               </p>
+              <button
+                onClick={() => setShowDiscover(true)}
+                style={{ padding: '12px 24px', background: 'var(--ch-gold)', color: '#1a1428', borderRadius: 10, fontWeight: 600, border: 'none', cursor: 'pointer', fontSize: 15 }}
+              >
+                Find Your Pageant
+              </button>
             </div>
           ) : myEvents.length === 0 ? (
             <div style={boxStyle}>

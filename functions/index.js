@@ -1,22 +1,35 @@
+if (process.env.FUNCTIONS_EMULATOR === 'true') {
+  try {
+    require('dotenv').config({ path: require('path').join(__dirname, '.env') })
+  } catch (_) { /* optional local file */ }
+}
+
 const functions = require('firebase-functions')
 const admin = require('firebase-admin')
 const { FieldValue } = require('firebase-admin/firestore')
 const Stripe = require('stripe')
 const { Resend } = require('resend')
 const QRCode = require('qrcode')
+const {
+  stripeSecret,
+  webhookSecret,
+  priceId,
+  oneTimePriceId,
+  resendApiKey,
+  resendFrom,
+  resendSupportTo,
+  appUrl,
+  twilioAccountSid,
+  twilioAuthToken,
+  twilioFromNumber,
+} = require('./runtimeConfig')
 
 admin.initializeApp()
 
-// Set via: firebase functions:config:set stripe.secret="sk_..." stripe.webhook_secret="whsec_..." stripe.price_id="price_..." stripe.one_time_price_id="price_..."
-// For Connect: stripe.connect_client_id="ca_..." (Stripe Connect platform client ID from Dashboard → Connect → Settings)
-// For email: resend.api_key="re_..." resend.from="Crown Hub <noreply@yourdomain.com>"
-// For Contact Support: resend.support_to="your@email.com" (recipient for director support requests)
-// DEPRECATED March 2027: migrate to Secret Manager. See OPS_CHECKLIST.md.
-const stripeSecret = functions.config().stripe?.secret || process.env.STRIPE_SECRET_KEY
-const resendApiKey = functions.config().resend?.api_key || process.env.RESEND_API_KEY
-const resendFrom = functions.config().resend?.from || process.env.RESEND_FROM
-const resendSupportTo = functions.config().resend?.support_to || process.env.RESEND_SUPPORT_TO
 const resend = resendApiKey && resendFrom ? new Resend(resendApiKey) : null
+const twilio = (twilioAccountSid && twilioAuthToken && twilioFromNumber)
+  ? require('twilio')(twilioAccountSid, twilioAuthToken)
+  : null
 
 async function sendContestantConfirmation(eventName, contestantEmail, contestantName, isPaid) {
   if (!resend || !contestantEmail || !contestantEmail.includes('@')) return
@@ -39,7 +52,7 @@ async function sendContestantConfirmation(eventName, contestantEmail, contestant
   }
 }
 
-async function sendTicketEmail(eventName, customerEmail, tickets, eventId) {
+async function sendTicketEmail(eventName, customerEmail, tickets, _eventId) {
   if (!resend || !customerEmail || !customerEmail.includes('@') || !tickets?.length) {
     if (tickets?.length > 0 && !resend) {
       console.warn('Ticket email skipped: Resend not configured. Set resend.api_key and resend.from. See EMAIL_SETUP.md.')
@@ -91,7 +104,7 @@ function escapeHtml(s) {
     .replace(/'/g, '&#039;')
 }
 
-async function sendRegistrationEmail(recipientEmail, eventName, contestantName, registrationId, lineItems, invoiceCents) {
+async function sendRegistrationEmail(recipientEmail, eventName, contestantName, registrationId, lineItems, invoiceCents, opts = {}) {
   if (!resend || !recipientEmail || !recipientEmail.includes('@')) {
     if (registrationId && !resend) {
       console.warn('Registration email skipped: Resend not configured.')
@@ -103,6 +116,9 @@ async function sendRegistrationEmail(recipientEmail, eventName, contestantName, 
     const itemRows = (lineItems || []).map((li) =>
       `<tr><td style="padding:8px 12px;border-bottom:1px solid #eee;">${escapeHtml(li.name || 'Item')}</td><td style="padding:8px 12px;text-align:right;border-bottom:1px solid #eee;">$${((li.priceCents || 0) / 100).toFixed(2)}</td></tr>`
     ).join('')
+    const portalPara = (appUrl && opts.eventId)
+      ? `<p style="margin-top:20px;">View your contestant profile, update your photo, and pay fees: <a href="${escapeHtml(appUrl.replace(/\/$/, '') + '/contestant/event/' + opts.eventId)}">Contestant Portal</a></p>`
+      : ''
     const html = `
       <p>Hi ${(contestantName || 'there').split(' ')[0]},</p>
       <p>You're registered for <strong>${escapeHtml(eventName || 'the event')}</strong>. Your invoice and QR code are below.</p>
@@ -114,6 +130,7 @@ async function sendRegistrationEmail(recipientEmail, eventName, contestantName, 
       <p style="margin:24px 0 8px 0;font-weight:600;">Your check-in QR code (show at event):</p>
       <p><img src="${dataUrl}" alt="QR code" style="width:200px;height:200px;" /></p>
       <p style="font-size:12px;color:#666;">Present this QR at check-in. Same QR works for schedule tracking if enabled.</p>
+      ${portalPara}
       <p>— Crown Hub</p>
     `
     await resend.emails.send({
@@ -199,10 +216,6 @@ async function sendBookingStatusEmail(buyerEmail, status, vendorUsername, itemNa
     console.error('Failed to send booking status email:', err.message)
   }
 }
-const webhookSecret = functions.config().stripe?.webhook_secret || process.env.STRIPE_WEBHOOK_SECRET
-const priceId = functions.config().stripe?.price_id || process.env.STRIPE_PRICE_ID
-const oneTimePriceId = functions.config().stripe?.one_time_price_id || process.env.STRIPE_ONE_TIME_PRICE_ID
-const connectClientId = functions.config().stripe?.connect_client_id || process.env.STRIPE_CONNECT_CLIENT_ID
 
 const stripe = stripeSecret ? new Stripe(stripeSecret, { apiVersion: '2023-10-16' }) : null
 
@@ -413,10 +426,11 @@ async function handleStripeWebhook(req, res) {
             console.log('Event vote credits already processed for session', session.id)
           } else {
             const creditRef = db.collection('users').doc(meta.userId).collection('eventCredits').doc(meta.eventId)
+            const amountCents = session.amount_total ?? 0
             await db.runTransaction(async (tx) => {
               const snap = await tx.get(paymentDoc)
               if (snap.exists) return
-              tx.set(paymentDoc, { userId: meta.userId, eventId: meta.eventId, credits: creditsToAdd, processedAt: FieldValue.serverTimestamp() })
+              tx.set(paymentDoc, { userId: meta.userId, eventId: meta.eventId, credits: creditsToAdd, amountCents, processedAt: FieldValue.serverTimestamp() })
               const creditSnap = await tx.get(creditRef)
               if (creditSnap.exists) {
                 tx.update(creditRef, { credits: (creditSnap.data().credits || 0) + creditsToAdd, eventId: meta.eventId, updatedAt: FieldValue.serverTimestamp() })
@@ -1330,12 +1344,9 @@ exports.createEvent = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('permission-denied', 'Only directors can create events.')
   }
 
-  const access = userData.directorAccess || 'free'
-  if (access === 'free') {
-    throw new functions.https.HttpsError('failed-precondition', 'Upgrade to create events.')
-  }
-  if (access === 'paid') {
-    // Unlimited
+  const access = userData.directorAccess
+  if (access === 'free' || access === 'paid') {
+    // Admin-granted free and paid = full features (unlimited events)
   } else if (access === 'paid_one_time') {
     const eventsSnap = await db.collection('events').where('directorId', '==', uid).get()
     const count = eventsSnap.docs.filter((d) => !d.data().disabled).length
@@ -1343,6 +1354,7 @@ exports.createEvent = functions.https.onCall(async (data, context) => {
       throw new functions.https.HttpsError('failed-precondition', 'Pay-per-event allows one event. Upgrade to monthly for unlimited events.')
     }
   } else {
+    // null, undefined, or other = no access
     throw new functions.https.HttpsError('failed-precondition', 'Upgrade to create events.')
   }
 
@@ -1406,6 +1418,62 @@ exports.generateStationLink = functions.https.onCall(async (data, context) => {
 })
 
 /**
+ * Send judge station link via SMS. Director only. Requires Twilio config.
+ * data: { eventId, judgeId, phoneNumber }
+ */
+exports.sendStationLinkSms = functions.https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Must be logged in.')
+  }
+  const { eventId, judgeId, phoneNumber } = data || {}
+  if (!eventId || !judgeId || !phoneNumber) {
+    throw new functions.https.HttpsError('invalid-argument', 'eventId, judgeId, and phoneNumber required.')
+  }
+  const phone = String(phoneNumber).trim().replace(/\D/g, '')
+  if (phone.length < 10) {
+    throw new functions.https.HttpsError('invalid-argument', 'Valid phone number required.')
+  }
+  if (!twilio) {
+    throw new functions.https.HttpsError('failed-precondition', 'SMS not configured. Set twilio.account_sid, twilio.auth_token, twilio.from_number.')
+  }
+  const db = admin.firestore()
+  const eventSnap = await db.collection('events').doc(eventId).get()
+  if (!eventSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'Event not found.')
+  }
+  if (eventSnap.data().directorId !== context.auth.uid) {
+    throw new functions.https.HttpsError('permission-denied', 'Only the event director can send station links.')
+  }
+  const judgeSnap = await db.collection('events').doc(eventId).collection('judges').doc(judgeId).get()
+  if (!judgeSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'Judge not found.')
+  }
+  const tokenId = db.collection('stationTokens').doc().id
+  await db.collection('stationTokens').doc(tokenId).set({
+    eventId,
+    judgeId,
+    createdAt: FieldValue.serverTimestamp(),
+  })
+  const appUrlVal = appUrl || 'https://crown-hub-586a9.web.app'
+  const origin = appUrlVal.replace(/\/$/, '')
+  const url = `${origin}/station/event/${eventId}/judge/${judgeId}?t=${tokenId}`
+  const judgeName = judgeSnap.data().name || 'Judge'
+  const eventName = eventSnap.data().name || 'Event'
+  const toNumber = phone.length === 10 ? `+1${phone}` : phone.startsWith('+') ? phone : `+${phone}`
+  try {
+    await twilio.messages.create({
+      body: `Crown Hub judge station link for ${eventName} (${judgeName}): ${url}`,
+      from: twilioFromNumber,
+      to: toNumber,
+    })
+    return { success: true }
+  } catch (err) {
+    console.error('sendStationLinkSms error:', err)
+    throw new functions.https.HttpsError('internal', err.message || 'Could not send SMS.')
+  }
+})
+
+/**
  * Station registers with token. Caller must be authenticated (anon ok).
  * Links anon UID to eventId+judgeId for Firestore write rules.
  */
@@ -1423,12 +1491,16 @@ exports.registerStation = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('invalid-argument', 'Invalid or expired link. Ask the director for a new one.')
   }
   const { eventId, judgeId } = tokenSnap.data()
-  // Station links no longer expire
+  // Station links are reusable — do not delete token so judges can reopen after breaks
   await db.collection('eventStations').doc(eventId).collection('judges').doc(judgeId).set({
     anonUid: context.auth.uid,
     registeredAt: FieldValue.serverTimestamp(),
   })
-  await db.collection('stationTokens').doc(tokenId).delete()
+  // Denormalized for Firestore rules (contestant reads): station UIDs cannot use isStationJudge(eventId, judgeId) on collection queries
+  await db.collection('stationJudgeAnonIndex').doc(context.auth.uid).collection('events').doc(eventId).set({
+    judgeId,
+    registeredAt: FieldValue.serverTimestamp(),
+  })
   return { eventId, judgeId }
 })
 
@@ -1815,7 +1887,7 @@ exports.createVoteCreditsCheckout = functions.https.onCall(async (data, context)
   if (!stripe) {
     throw new functions.https.HttpsError('failed-precondition', 'Stripe not configured.')
   }
-  const { items, customerEmail, origin, returnTo } = data || {}
+  const { items, customerEmail, returnTo } = data || {}
   if (!Array.isArray(items) || items.length === 0) {
     throw new functions.https.HttpsError('invalid-argument', 'Cart items required.')
   }
@@ -1885,8 +1957,46 @@ exports.createVoteCreditsCheckout = functions.https.onCall(async (data, context)
 })
 
 /**
+ * Validate event vote credit promo code. Returns discount info for display.
+ * data: { eventId, code, cartTotalCents }
+ */
+exports.validateEventPromoCode = functions.https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Must be logged in.')
+  }
+  const { eventId, code, cartTotalCents } = data || {}
+  const codeTrim = (code || '').trim().toLowerCase()
+  if (!eventId || !codeTrim || !cartTotalCents || cartTotalCents < 1) {
+    return { valid: false, error: 'Invalid parameters.' }
+  }
+  const db = admin.firestore()
+  const promoSnap = await db.collection('events').doc(eventId).collection('promoCodes')
+    .where('code', '==', codeTrim)
+    .limit(1)
+    .get()
+  if (promoSnap.empty) {
+    return { valid: false, error: 'Invalid or expired code.' }
+  }
+  const d = promoSnap.docs[0].data()
+  const used = d.usedCount || 0
+  const max = d.maxUses || 0
+  if (max > 0 && used >= max) {
+    return { valid: false, error: 'This code has reached its use limit.' }
+  }
+  const pct = d.discountPercent || 0
+  const fixed = d.discountCents || 0
+  let discountCents = 0
+  if (pct > 0) discountCents = Math.round(cartTotalCents * (Math.min(100, pct) / 100))
+  else if (fixed > 0) discountCents = Math.min(fixed, cartTotalCents)
+  if (discountCents <= 0) {
+    return { valid: false, error: 'Code applies no discount to this cart.' }
+  }
+  return { valid: true, discountCents }
+})
+
+/**
  * Create Stripe Checkout for per-event vote credits. Payment split: 90% to director, 10% platform.
- * data: { eventId, items: [...], customerEmail, origin }
+ * data: { eventId, items: [...], customerEmail, origin, promoCode? }
  */
 exports.createEventVoteCreditsCheckout = functions.https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -1895,7 +2005,7 @@ exports.createEventVoteCreditsCheckout = functions.https.onCall(async (data, con
   if (!stripe) {
     throw new functions.https.HttpsError('failed-precondition', 'Stripe not configured.')
   }
-  const { eventId, items, customerEmail, origin } = data || {}
+  const { eventId, items, customerEmail, promoCode } = data || {}
   if (!eventId || !Array.isArray(items) || items.length === 0) {
     throw new functions.https.HttpsError('invalid-argument', 'eventId and cart items required.')
   }
@@ -1937,7 +2047,33 @@ exports.createEventVoteCreditsCheckout = functions.https.onCall(async (data, con
     throw new functions.https.HttpsError('invalid-argument', 'Invalid cart.')
   }
 
-  const platformFeeCents = Math.round(totalCents * 0.10)
+  let discountCents = 0
+  let promoDocId = null
+  const codeTrim = (promoCode || '').trim().toLowerCase()
+  if (codeTrim) {
+    const promoSnap = await db.collection('events').doc(eventId).collection('promoCodes')
+      .where('code', '==', codeTrim)
+      .limit(1)
+      .get()
+    if (!promoSnap.empty) {
+      const promo = promoSnap.docs[0]
+      const d = promo.data()
+      const used = (d.usedCount || 0)
+      const max = (d.maxUses || 0)
+      if (max <= 0 || used < max) {
+        const pct = (d.discountPercent || 0)
+        const fixed = (d.discountCents || 0)
+        if (pct > 0) {
+          discountCents = Math.round(totalCents * (Math.min(100, pct) / 100))
+        } else if (fixed > 0) {
+          discountCents = Math.min(fixed, totalCents)
+        }
+        if (discountCents > 0) promoDocId = promo.id
+      }
+    }
+  }
+  const finalCents = Math.max(0, totalCents - discountCents)
+  const platformFeeCents = Math.round(finalCents * 0.10)
   const base = 'https://crown-hub-586a9.web.app'
   const successUrl = `${base}/user/event/${eventId}/buy-credits?checkout=success&session_id={CHECKOUT_SESSION_ID}`
   const cancelUrl = `${base}/user/event/${eventId}/buy-credits`
@@ -1950,10 +2086,10 @@ exports.createEventVoteCreditsCheckout = functions.https.onCall(async (data, con
       line_items: [{
         price_data: {
           currency: 'usd',
-          unit_amount: totalCents,
+          unit_amount: finalCents,
           product_data: {
             name: `Vote Credits for ${event.name || 'Event'}`,
-            description: `${totalCredits} voting credits for this event`,
+            description: `${totalCredits} voting credits for this event${discountCents > 0 ? ` ($${(discountCents / 100).toFixed(2)} off)` : ''}`,
           },
         },
         quantity: 1,
@@ -1966,6 +2102,7 @@ exports.createEventVoteCreditsCheckout = functions.https.onCall(async (data, con
         userId,
         eventId,
         totalCredits: String(totalCredits),
+        promoDocId: promoDocId || '',
       },
       payment_intent_data: {
         statement_descriptor: 'CROWN HUB',
@@ -1984,7 +2121,7 @@ exports.createEventVoteCreditsCheckout = functions.https.onCall(async (data, con
 /**
  * Complete event vote credits checkout. Adds credits to users/{userId}/eventCredits/{eventId}.
  */
-exports.completeEventVoteCreditsCheckout = functions.https.onCall(async (data, context) => {
+exports.completeEventVoteCreditsCheckout = functions.https.onCall(async (data, _context) => {
   const { sessionId } = data || {}
   if (!sessionId) {
     throw new functions.https.HttpsError('invalid-argument', 'sessionId required.')
@@ -2014,15 +2151,24 @@ exports.completeEventVoteCreditsCheckout = functions.https.onCall(async (data, c
   }
 
   const creditRef = db.collection('users').doc(meta.userId).collection('eventCredits').doc(meta.eventId)
+  const promoDocId = (meta.promoDocId || '').trim()
+  const promoRef = promoDocId ? db.collection('events').doc(meta.eventId).collection('promoCodes').doc(promoDocId) : null
+  const amountCents = session.amount_total ?? 0
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(paymentDoc)
     if (snap.exists) return
-    tx.set(paymentDoc, { userId: meta.userId, eventId: meta.eventId, credits: creditsToAdd, processedAt: FieldValue.serverTimestamp() })
+    tx.set(paymentDoc, { userId: meta.userId, eventId: meta.eventId, credits: creditsToAdd, amountCents, processedAt: FieldValue.serverTimestamp() })
     const creditSnap = await tx.get(creditRef)
     if (creditSnap.exists) {
       tx.update(creditRef, { credits: (creditSnap.data().credits || 0) + creditsToAdd, eventId: meta.eventId, updatedAt: FieldValue.serverTimestamp() })
     } else {
       tx.set(creditRef, { credits: creditsToAdd, eventId: meta.eventId, updatedAt: FieldValue.serverTimestamp() })
+    }
+    if (promoRef) {
+      const promoSnap = await tx.get(promoRef)
+      if (promoSnap.exists) {
+        tx.update(promoRef, { usedCount: (promoSnap.data().usedCount || 0) + 1 })
+      }
     }
   })
   console.log('completeEventVoteCreditsCheckout: Added', creditsToAdd, 'credits to user', meta.userId, 'for event', meta.eventId)
@@ -2033,7 +2179,7 @@ exports.completeEventVoteCreditsCheckout = functions.https.onCall(async (data, c
  * Complete vote credits checkout after payment. Call when redirect has session_id.
  * Backup for when webhook does not run or runs after user lands on success page.
  */
-exports.completeVoteCreditsCheckout = functions.https.onCall(async (data, context) => {
+exports.completeVoteCreditsCheckout = functions.https.onCall(async (data, _context) => {
   const { sessionId } = data || {}
   if (!sessionId) {
     throw new functions.https.HttpsError('invalid-argument', 'sessionId required.')
@@ -2129,7 +2275,7 @@ exports.reconcileVoteCredits = functions.https.onCall(async (data, context) => {
  * Complete store checkout after payment. Call when redirect has session_id.
  * Backup for when webhook does not run (e.g. webhook not configured).
  */
-exports.completeStoreCheckout = functions.https.onCall(async (data, context) => {
+exports.completeStoreCheckout = functions.https.onCall(async (data, _context) => {
   const { sessionId } = data || {}
   if (!sessionId) {
     throw new functions.https.HttpsError('invalid-argument', 'sessionId required.')
@@ -2413,10 +2559,55 @@ exports.addManualContestantWithRegistration = functions.https.onCall(async (data
     (name || '').trim(),
     registrationId,
     lineItems,
-    invoiceCents
+    invoiceCents,
+    { eventId, contestantId: contestantRef.id }
   )
 
   return { contestantId: contestantRef.id, registrationId }
+})
+
+/**
+ * Link contestant to authenticated user (Contestant Portal). Verifies email match.
+ * data: { eventId, contestantId }
+ */
+exports.linkContestantToPortal = functions.https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Must be logged in.')
+  }
+  const { eventId, contestantId } = data || {}
+  if (!eventId || !contestantId) {
+    throw new functions.https.HttpsError('invalid-argument', 'eventId and contestantId required.')
+  }
+  const userEmail = (context.auth.token.email || '').trim().toLowerCase()
+  if (!userEmail || !userEmail.includes('@')) {
+    throw new functions.https.HttpsError('failed-precondition', 'Your account must have an email to link a contestant profile.')
+  }
+  const db = admin.firestore()
+  const contestantSnap = await db.collection('events').doc(eventId).collection('contestants').doc(contestantId).get()
+  if (!contestantSnap.exists) {
+    throw new functions.https.HttpsError('not-found', 'Contestant not found.')
+  }
+  const c = contestantSnap.data()
+  const contestantEmail = ((c.email || c.signUpEmail || '').trim() || '').toLowerCase()
+  if (!contestantEmail || contestantEmail !== userEmail) {
+    throw new functions.https.HttpsError('permission-denied', 'Your email does not match this contestant. Sign in with the email used for registration.')
+  }
+  if (c.userId === context.auth.uid) {
+    return { success: true, alreadyLinked: true }
+  }
+  if (c.userId && c.userId !== context.auth.uid) {
+    throw new functions.https.HttpsError('failed-precondition', 'This contestant profile is already linked to another account.')
+  }
+  await db.collection('events').doc(eventId).collection('contestants').doc(contestantId).update({
+    userId: context.auth.uid,
+  })
+  // Also link registration if it exists
+  if (c.registrationId) {
+    await db.collection('events').doc(eventId).collection('registrations').doc(c.registrationId).update({
+      linkedUserId: context.auth.uid,
+    })
+  }
+  return { success: true }
 })
 
 /**
@@ -2696,9 +2887,10 @@ exports.createContestantSignupCheckout = functions.https.onCall(async (data, con
         (name || '').trim(),
         registrationId,
         lineItems,
-        invoiceCents
+        invoiceCents,
+        { eventId, contestantId: contestantRef.id }
       )
-      await updateDoc(contestantRef, { registrationId })
+      await contestantRef.update({ registrationId })
     } else {
       await sendContestantConfirmation(eventData.name, (email || '').trim(), (name || '').trim(), false)
     }
@@ -2713,7 +2905,7 @@ exports.createContestantSignupCheckout = functions.https.onCall(async (data, con
  * Complete contestant sign-up after paid checkout. Call when redirect has session_id.
  * Idempotent: won't create duplicate if session already processed.
  */
-exports.completeContestantSignup = functions.https.onCall(async (data, context) => {
+exports.completeContestantSignup = functions.https.onCall(async (data, _context) => {
   const { sessionId } = data || {}
   if (!sessionId) {
     throw new functions.https.HttpsError('invalid-argument', 'sessionId required.')
@@ -2749,7 +2941,9 @@ exports.completeContestantSignup = functions.https.onCall(async (data, context) 
   let optionalAreaIds = []
   try {
     optionalAreaIds = JSON.parse(meta.areaIds || '[]')
-  } catch {}
+  } catch (_) {
+    /* ignore invalid JSON; optionalAreaIds stays [] */
+  }
   const contestantAreaIds = [...mandatoryAreaIds, ...optionalAreaIds.filter((id) => mandatoryAreaIds.indexOf(id) === -1)]
 
   const eventSnap = await eventRef.get()
@@ -2817,7 +3011,8 @@ exports.completeContestantSignup = functions.https.onCall(async (data, context) 
       (meta.name || '').trim(),
       registrationId,
       lineItems,
-      invoiceCents
+      invoiceCents,
+      { eventId, contestantId: contestantRef.id }
     )
   } else {
     await sendContestantConfirmation(eventName, (meta.email || '').trim(), (meta.name || '').trim(), true)

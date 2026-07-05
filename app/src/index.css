@@ -134,6 +134,14 @@ textarea.ch-input {
   outline-offset: 2px;
 }
 
+/* Focus visible for keyboard users — ensures custom inputs show focus ring */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--ch-gold);
+  outline-offset: 2px;
+}
+
 /* Default inputs/selects/textarea when inside dark/glass context */
 .ch-card input,
 .ch-card select,
@@ -216,4 +224,77 @@ a:hover {
     max-width: 100% !important;
     width: 100% !important;
   }
+}
+
+/* Mobile: use scroll instead of fixed for backgrounds (performance) */
+@media (max-width: 640px) {
+  .page-bg {
+    background-attachment: scroll !important;
+  }
+}
+
+/* Skeleton loader animation */
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
+}
+
+@keyframes skeleton-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(10px); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+.ch-skeleton {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  animation: skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+/* Judge scoring: larger touch targets for range sliders on mobile */
+@media (max-width: 640px) {
+  .ch-score-range {
+    min-height: 44px;
+    padding: 12px 0;
+  }
+  .ch-score-range input[type="range"] {
+    height: 16px;
+  }
+}
+
+/* Reduced motion — respect prefers-reduced-motion for accessibility */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+
+/* Skip link — visually hidden until focused, for keyboard/screen reader users */
+.ch-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 10002;
+  padding: 12px 20px;
+  background: var(--ch-gold);
+  color: var(--ch-purple-dark);
+  font-weight: 600;
+  font-size: 16px;
+  border-radius: 0 0 8px 0;
+  text-decoration: none;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+}
+.ch-skip-link:focus {
+  left: 0;
+  outline: 2px solid var(--ch-gold-light);
+  outline-offset: 2px;
 }

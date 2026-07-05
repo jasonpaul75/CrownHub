@@ -5,6 +5,7 @@
 app/.env
 app/.env.local
 app/.env.production.local
+functions/.env
 
 # Dependencies
 node_modules/

@@ -192,7 +192,6 @@ export default function EventStore({ eventId: eventIdProp }) {
   const [error, setError] = useState('')
   const [checkoutLoading, setCheckoutLoading] = useState(false)
   const [checkoutError, setCheckoutError] = useState('')
-  const [signUpLoading, setSignUpLoading] = useState(false)
   const [signUpError, setSignUpError] = useState('')
   const [signUpSuccess, setSignUpSuccess] = useState(false)
   const [processingReturn, setProcessingReturn] = useState(false)
@@ -290,7 +289,7 @@ export default function EventStore({ eventId: eventIdProp }) {
         setCheckoutError(getErrorMessage(err, 'Could not record your order. The director can verify it in Orders.'))
       }).finally(() => setProcessingReturn(false))
     }
-  }, [eventId, searchParams, setSearchParams])
+  }, [eventId, searchParams, setSearchParams, cart])
 
   const addToCart = useCallback((product, qty = 1) => {
     setCart((prev) => {
@@ -643,7 +642,7 @@ export default function EventStore({ eventId: eventIdProp }) {
                         max="99"
                         value={c.quantity}
                         onChange={(e) => updateCartQuantity(c, parseInt(e.target.value, 10) || 1)}
-                        style={{ width: 50, padding: '6px 8px', fontSize: 14, border: '1px solid #ccc', borderRadius: 6 }}
+                        style={{ width: 56, minHeight: 44, padding: '10px 12px', fontSize: 16, border: '1px solid #ccc', borderRadius: 8 }}
                       />
                       <button type="button" onClick={() => removeFromCart(c)} style={{ padding: '6px 10px', background: '#c00', color: '#fff', border: 'none', borderRadius: 6, cursor: 'pointer', fontSize: 13 }}>Remove</button>
                     </div>

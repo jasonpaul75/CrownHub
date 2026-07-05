@@ -1,22 +1,19 @@
 import { useState, useEffect } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { getErrorMessage } from '../errorMessages'
 import { collection, query, where, getDocs } from 'firebase/firestore'
-import { auth, db, functions, httpsCallable } from '../firebase'
+import { auth, db } from '../firebase'
 import { signOut } from 'firebase/auth'
 import { useDirectorContext } from '../DirectorContext'
 import { DirectorUpgradePrompt } from './DirectorPaywall'
-import { gold, goldLight, btnSecondary, cardGlass, btnDark } from '../theme'
+import { gold, goldLight, btnSecondary, cardGlass } from '../theme'
+import EmptyState from '../components/EmptyState'
 
 export default function Director() {
   const navigate = useNavigate()
   const { hasEventAccess, canCreate, userDoc } = useDirectorContext()
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
-  const [creating, setCreating] = useState(false)
-  const [form, setForm] = useState({ name: '', date: '', location: '' })
   const [message, setMessage] = useState('')
-
   const uid = auth.currentUser?.uid
   const navBtn = { ...btnSecondary, textDecoration: 'none' }
 
@@ -38,29 +35,6 @@ export default function Director() {
     }
     load()
   }, [uid])
-
-  async function handleCreate(e) {
-    e.preventDefault()
-    setMessage('')
-    if (!uid) return
-    setCreating(true)
-    try {
-      const createEvent = httpsCallable(functions, 'createEvent')
-      const { data } = await createEvent({
-        name: form.name.trim(),
-        date: form.date,
-        location: form.location.trim(),
-        schedule: '',
-      })
-      setForm({ name: '', date: '', location: '' })
-      setCreating(false)
-      setMessage('Event created!')
-      navigate(`/director/event/${data.eventId}`)
-    } catch (err) {
-      setMessage(getErrorMessage(err, 'Could not create event. Please try again.'))
-      setCreating(false)
-    }
-  }
 
   if (!hasEventAccess) {
     return (
@@ -88,11 +62,11 @@ export default function Director() {
             cursor: 'pointer',
             fontWeight: 500,
           }}
-        >
-          Sign out
-        </button>
-      </div>
-    )
+      >
+        Sign out
+      </button>
+    </div>
+  )
   }
 
   return (
@@ -105,6 +79,10 @@ export default function Director() {
         <Link to="/director/guide" style={navBtn}>Director Guide</Link>
       </p>
 
+      {message ? (
+        <p role="alert" style={{ color: '#fecaca', margin: '0 0 16px 0', fontSize: 14 }}>{message}</p>
+      ) : null}
+
       {canCreate && (
       <div style={{
         marginBottom: 32,
@@ -114,55 +92,18 @@ export default function Director() {
         maxWidth: 600,
         overflow: 'hidden',
       }}>
-        <h2 style={{ margin: '0 0 24px 0', fontFamily: "'Cormorant Garamond', serif", fontWeight: 700, color: '#fff', fontSize: 24 }}>Create new event</h2>
-        <form onSubmit={handleCreate}>
-          <div style={{ marginBottom: 20 }}>
-            <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Event name</label>
-            <input
-              type="text"
-              value={form.name}
-              onChange={(e) => setForm(f => ({ ...f, name: e.target.value }))}
-              required
-              placeholder="e.g. Miss Galaxy 2026"
-              style={{ width: '100%', padding: '12px 18px', fontSize: 16, border: 'none', borderRadius: 999, background: '#fff', color: '#333', boxSizing: 'border-box' }}
-            />
-          </div>
-          <div style={{ marginBottom: 20, minWidth: 0 }}>
-            <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Date</label>
-            <div style={{ borderRadius: 999, background: '#fff', overflow: 'hidden' }}>
-              <input
-                type="date"
-                value={form.date}
-                onChange={(e) => setForm(f => ({ ...f, date: e.target.value }))}
-                required
-                style={{ width: '100%', minWidth: 0, maxWidth: '100%', padding: '12px 18px', fontSize: 16, border: 'none', borderRadius: 0, background: 'transparent', color: '#333', boxSizing: 'border-box' }}
-              />
-            </div>
-          </div>
-          <div style={{ marginBottom: 24 }}>
-            <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Location</label>
-            <input
-              type="text"
-              value={form.location}
-              onChange={(e) => setForm(f => ({ ...f, location: e.target.value }))}
-              required
-              placeholder="e.g. Grand Ballroom, Atlanta GA"
-              style={{ width: '100%', padding: '12px 18px', fontSize: 16, border: 'none', borderRadius: 999, background: '#fff', color: '#333', boxSizing: 'border-box' }}
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={creating}
-            className="ch-btn-dark"
-          >
-            {creating ? 'Creating…' : 'Create event'}
-          </button>
-        </form>
-        {message && <p style={{ marginTop: 16, color: message.includes('Could not') ? '#f08a8a' : '#a8e6a8' }}>{message}</p>}
+        <h2 style={{ margin: '0 0 16px 0', fontFamily: "'Cormorant Garamond', serif", fontWeight: 700, color: '#fff', fontSize: 24 }}>Create new event</h2>
+        <p style={{ margin: '0 0 24px 0', color: 'rgba(255,255,255,0.9)', fontSize: 15 }}>Use the guided setup wizard to create your event, add divisions, areas, and judges step by step.</p>
+        <button
+          onClick={() => navigate('/director/event/new/wizard')}
+          className="ch-btn-dark"
+        >
+          Create event
+        </button>
       </div>
       )}
       {!canCreate && (userDoc?.directorAccess === 'paid_one_time') && (
-        <div style={{
+        <div id="director-upgrade" style={{
           marginBottom: 32,
           padding: 24,
           ...cardGlass,
@@ -173,12 +114,33 @@ export default function Director() {
           <DirectorUpgradePrompt title="Add more events" message="Upgrade to a monthly subscription for unlimited events." />
         </div>
       )}
+      {!canCreate && (userDoc?.directorAccess === 'free') && (
+        <div id="director-upgrade" style={{
+          marginBottom: 32,
+          padding: 24,
+          ...cardGlass,
+          maxWidth: 600,
+          margin: '0 auto 32px',
+        }}>
+          <p style={{ margin: 0 }}>Upgrade your account to create and manage events.</p>
+          <DirectorUpgradePrompt title="Create events" message="Upgrade to start creating and managing events." />
+        </div>
+      )}
 
       <h2 style={{ fontFamily: "'Cormorant Garamond', serif", fontWeight: 700, color: gold, margin: '0 0 20px 0', fontSize: 22 }}>Your events</h2>
       {loading ? (
         <p style={{ color: 'rgba(255,255,255,0.85)' }}>Loading events…</p>
       ) : events.length === 0 ? (
-        <p style={{ color: 'rgba(255,255,255,0.85)' }}>No events yet. Create one above.</p>
+        <EmptyState
+          icon="event"
+          title="No events yet"
+          message={canCreate ? "Create your first event above to get started managing judges, contestants, and scores." : "Upgrade your account to create events."}
+          actionLabel={canCreate ? "Create event" : "Upgrade to create events"}
+          onAction={canCreate
+            ? () => navigate('/director/event/new/wizard')
+            : () => document.getElementById('director-upgrade')?.scrollIntoView({ behavior: 'smooth' })
+          }
+        />
       ) : (
         <ul style={{ listStyle: 'none', padding: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', width: '100%', maxWidth: 600, margin: '0 auto' }}>
           {events.map((ev) => (

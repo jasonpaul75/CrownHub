@@ -2,7 +2,6 @@
  * User messages inbox: list conversations, read and reply to E2EE messages.
  */
 import { useState, useEffect, useCallback } from 'react'
-import { Link } from 'react-router-dom'
 import {
   collection, query, where, getDocs, onSnapshot, addDoc, orderBy, limit,
   doc, getDoc,
@@ -16,7 +15,7 @@ const inputStyle = { width: '100%', padding: 12, fontSize: 16, border: '1px soli
 const btnPrimary = { padding: '12px 24px', background: gold, color: '#1a1428', border: 'none', borderRadius: 10, fontWeight: 600, cursor: 'pointer' }
 
 export default function UserMessages() {
-  const { keysReady, keyError, decryptForMe } = useMessaging()
+  const { keysReady, keyError } = useMessaging()
   const [conversations, setConversations] = useState([])
   const [selectedConvId, setSelectedConvId] = useState(null)
   const [messages, setMessages] = useState([])

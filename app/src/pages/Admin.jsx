@@ -1,9 +1,11 @@
 import { useState, useEffect, useMemo } from 'react'
 import { signOut } from 'firebase/auth'
-import { Link, useNavigate } from 'react-router-dom'
-import { collection, getDocs, doc, getDoc, updateDoc, deleteDoc, query, orderBy, where } from 'firebase/firestore'
+import { Link, useLocation } from 'react-router-dom'
+import { collection, getDocs, doc, getDoc, updateDoc, deleteDoc, query, orderBy } from 'firebase/firestore'
 import { auth, db, functions, httpsCallable } from '../firebase'
 import { cardGlass } from '../theme'
+import ConfirmDialog from '../components/ConfirmDialog'
+import PromptDialog from '../components/PromptDialog'
 
 const boxStyle = { padding: 24, ...cardGlass, borderRadius: 20, marginBottom: 24 }
 const btnPrimary = { padding: '10px 20px', background: '#f0f0f0', color: '#1a1a2e', border: 'none', borderRadius: 8, cursor: 'pointer' }
@@ -14,6 +16,7 @@ const ROLES = ['user', 'director', 'judge']
 const VIOLATION_TYPES = ['Inappropriate content', 'Harassment', 'Spam', 'Policy violation', 'Other']
 
 export default function Admin() {
+  const location = useLocation()
   const [users, setUsers] = useState([])
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
@@ -30,6 +33,8 @@ export default function Admin() {
   const [reportsFilter, setReportsFilter] = useState('pending')
   const [disputes, setDisputes] = useState([])
   const [disputesLoading, setDisputesLoading] = useState(true)
+  const [confirmDialog, setConfirmDialog] = useState({ open: false })
+  const [promptDialog, setPromptDialog] = useState({ open: false })
 
   useEffect(() => {
     async function load() {
@@ -59,6 +64,13 @@ export default function Admin() {
     }
     load()
   }, [])
+
+  useEffect(() => {
+    const hash = location.hash?.replace(/^#/, '')
+    if (hash && document.getElementById(hash)) {
+      setTimeout(() => document.getElementById(hash)?.scrollIntoView({ behavior: 'smooth' }), 100)
+    }
+  }, [location.hash])
 
   useEffect(() => {
     async function loadReports() {
@@ -155,18 +167,18 @@ export default function Admin() {
     }
   }
 
-  async function suspendUser(userId) {
-    const reason = window.prompt('Reason for suspension (optional):') || ''
+  async function suspendUser(userId, reason = '') {
     setUpdating(userId)
     try {
       const updates = {
         suspended: true,
         suspendedAt: new Date().toISOString(),
-        suspendedReason: reason,
+        suspendedReason: (reason || '').trim() || null,
         suspendedBy: auth.currentUser?.uid,
       }
       await updateDoc(doc(db, 'users', userId), updates)
       setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, ...updates } : u)))
+      setPromptDialog({ open: false })
     } catch (e) {
       console.error(e)
     }
@@ -186,17 +198,26 @@ export default function Admin() {
   }
 
   async function deleteUser(userId, username) {
-    if (!window.confirm(`Permanently delete account for ${username || userId}? This cannot be undone.`)) return
-    setUpdating(userId)
-    try {
-      const adminDelete = httpsCallable(functions, 'adminDeleteUser')
-      await adminDelete({ userId })
-      setUsers((prev) => prev.filter((u) => u.id !== userId))
-    } catch (e) {
-      console.error(e)
-      alert(e.message || 'Could not delete account.')
-    }
-    setUpdating(null)
+    setConfirmDialog({
+      open: true,
+      title: 'Delete account',
+      message: `Permanently delete account for ${username || userId}? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      onConfirm: async () => {
+        setConfirmDialog({ open: false })
+        setUpdating(userId)
+        try {
+          const adminDelete = httpsCallable(functions, 'adminDeleteUser')
+          await adminDelete({ userId })
+          setUsers((prev) => prev.filter((u) => u.id !== userId))
+        } catch (e) {
+          console.error(e)
+          alert(e.message || 'Could not delete account.')
+        }
+        setUpdating(null)
+      },
+      onCancel: () => setConfirmDialog({ open: false }),
+    })
   }
 
   async function addViolation(userId, type, note) {
@@ -244,15 +265,24 @@ export default function Admin() {
   }
 
   async function deleteEvent(eventId) {
-    if (!window.confirm('Permanently delete this event? This cannot be undone.')) return
-    setUpdating(eventId)
-    try {
-      await deleteDoc(doc(db, 'events', eventId))
-      setEvents((prev) => prev.filter((e) => e.id !== eventId))
-    } catch (e) {
-      console.error(e)
-    }
-    setUpdating(null)
+    setConfirmDialog({
+      open: true,
+      title: 'Delete event',
+      message: 'Permanently delete this event? This cannot be undone.',
+      confirmLabel: 'Delete',
+      onConfirm: async () => {
+        setConfirmDialog({ open: false })
+        setUpdating(eventId)
+        try {
+          await deleteDoc(doc(db, 'events', eventId))
+          setEvents((prev) => prev.filter((e) => e.id !== eventId))
+        } catch (e) {
+          console.error(e)
+        }
+        setUpdating(null)
+      },
+      onCancel: () => setConfirmDialog({ open: false }),
+    })
   }
 
   async function openPostsModal(event) {
@@ -335,7 +365,7 @@ export default function Admin() {
       <h1 style={{ color: '#fff', marginBottom: 8 }}>Crown Hub — Admin</h1>
       <p style={{ color: 'rgba(255,255,255,0.9)', marginBottom: 24 }}>Manage users, roles, and director access.</p>
 
-      <div style={boxStyle}>
+      <div id="dashboard" style={boxStyle}>
         <h2 style={{ margin: '0 0 16px 0', fontSize: 18 }}>Platform stats</h2>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 16, marginBottom: 24 }}>
           <div style={{ padding: 16, background: '#f8f8f8', borderRadius: 8, textAlign: 'center' }}>
@@ -374,7 +404,7 @@ export default function Admin() {
         )}
       </div>
 
-      <div style={boxStyle}>
+      <div id="events" style={boxStyle}>
         <h2 style={{ margin: '0 0 16px 0', fontSize: 18 }}>Events</h2>
         <p style={{ margin: '0 0 16px 0', color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>
           Disable events to hide them from users, judges, and directors. Delete to remove permanently. Manage posts to remove inappropriate content.
@@ -438,11 +468,18 @@ export default function Admin() {
                             {updating === ev.id ? '…' : 'Delete'}
                           </button>
                           <button
+                            type="button"
                             onClick={() => openPostsModal(ev)}
                             style={{ ...btnSecondary, padding: '6px 12px', fontSize: 12 }}
                           >
                             Manage posts
                           </button>
+                          <Link
+                            to={`/admin/event/${ev.id}/judge-scores`}
+                            style={{ ...btnSecondary, padding: '6px 12px', fontSize: 12, textDecoration: 'none', display: 'inline-block', textAlign: 'center' }}
+                          >
+                            Judge scores fix
+                          </Link>
                         </div>
                       </td>
                     </tr>
@@ -454,7 +491,7 @@ export default function Admin() {
         )}
       </div>
 
-      <div style={boxStyle}>
+      <div id="reports" style={boxStyle}>
         <h2 style={{ margin: '0 0 16px 0', fontSize: 18 }}>Content reports</h2>
         <p style={{ margin: '0 0 16px 0', color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>
           Reports submitted by users for posts, profiles, and marketplace listings. Review and take action as needed.
@@ -516,7 +553,7 @@ export default function Admin() {
                           </button>
                           <button
                             onClick={() => updateReportStatus(r.id, 'dismissed')}
-                            style={{ ...btnSecondary, padding: '6px 12px', fontSize: 12, color: 'rgba(255,255,255,0.7)', borderColor: 'rgba(255,255,255,0.5)' }}
+                            style={{ ...btnSecondary, padding: '6px 12px', fontSize: 12, color: '#666', borderColor: '#999' }}
                           >
                             Dismiss
                           </button>
@@ -536,7 +573,7 @@ export default function Admin() {
         )}
       </div>
 
-      <div style={boxStyle}>
+      <div id="disputes" style={boxStyle}>
         <h2 style={{ margin: '0 0 16px 0', fontSize: 18 }}>Chargeback disputes</h2>
         <p style={{ margin: '0 0 16px 0', color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>
           Payment disputes from Stripe. Respond in the <a href="https://dashboard.stripe.com/disputes" target="_blank" rel="noopener noreferrer" style={{ color: '#60a5fa', textDecoration: 'underline' }}>Stripe Dashboard</a> before the deadline.
@@ -587,7 +624,7 @@ export default function Admin() {
         )}
       </div>
 
-      <div style={boxStyle}>
+      <div id="billing" style={boxStyle}>
         <h2 style={{ margin: '0 0 16px 0', fontSize: 18 }}>Billing & subscriptions</h2>
         <p style={{ margin: '0 0 16px 0', color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>
           Directors subscribe via Stripe. Paid subscribers get automatic access. You can still grant free access manually.
@@ -611,11 +648,11 @@ export default function Admin() {
           </div>
         </div>
         <p style={{ margin: 0, fontSize: 13, color: 'rgba(255,255,255,0.9)' }}>
-          Setup: Configure Stripe keys and webhook. See <code style={{ background: '#f0f0f0', padding: '2px 6px', borderRadius: 4 }}>STRIPE_BILLING_SETUP.md</code>
+          Setup: Configure Stripe keys and webhook. See <code style={{ background: '#f0f0f0', color: '#333', padding: '2px 6px', borderRadius: 4 }}>STRIPE_BILLING_SETUP.md</code>
         </p>
       </div>
 
-      <div style={boxStyle}>
+      <div id="users" style={boxStyle}>
         <h2 style={{ margin: '0 0 16px 0', fontSize: 18 }}>Users & roles</h2>
         <p style={{ margin: '0 0 16px 0', color: 'rgba(255,255,255,0.9)', fontSize: 14 }}>
           Search by email or username. Change roles or grant director access.
@@ -755,7 +792,7 @@ export default function Admin() {
                             </button>
                           ) : (
                             <button
-                              onClick={() => suspendUser(u.id)}
+                              onClick={() => setPromptDialog({ open: true, title: 'Suspend user', message: 'Enter a reason for suspension (optional):', placeholder: 'Reason for suspension (optional)', userId: u.id })}
                               disabled={updating === u.id}
                               style={{ padding: '6px 12px', fontSize: 12, background: '#c00', color: '#111', border: 'none', borderRadius: 6, cursor: 'pointer' }}
                             >
@@ -884,6 +921,26 @@ export default function Admin() {
           deletingPostId={updating}
         />
       )}
+
+      <ConfirmDialog
+        open={confirmDialog.open}
+        title={confirmDialog.title}
+        message={confirmDialog.message}
+        confirmLabel={confirmDialog.confirmLabel}
+        onConfirm={confirmDialog.onConfirm}
+        onCancel={confirmDialog.onCancel}
+        variant="danger"
+      />
+
+      <PromptDialog
+        open={promptDialog.open}
+        title={promptDialog.title}
+        message={promptDialog.message}
+        placeholder={promptDialog.placeholder}
+        onConfirm={(value) => promptDialog.userId && suspendUser(promptDialog.userId, value)}
+        onCancel={() => setPromptDialog({ open: false })}
+        confirmLabel="Suspend"
+      />
     </div>
     </>
   )

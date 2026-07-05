@@ -3,7 +3,6 @@
  */
 const DB_NAME = 'crownhub-e2ee'
 const STORE = 'keys'
-const PRIVATE_KEY_KEY = 'encryptionPrivateKey'
 
 function openDB() {
   return new Promise((resolve, reject) => {

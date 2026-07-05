@@ -213,8 +213,9 @@ export default function Login() {
 
           <form onSubmit={handleForgotPassword}>
             <div style={{ marginBottom: 16 }}>
-              <label style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Email</label>
+              <label htmlFor="forgot-email" style={{ display: 'block', marginBottom: 8, fontWeight: 500, color: 'rgba(255,255,255,0.85)', fontSize: 14 }}>Email</label>
               <input
+                id="forgot-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -237,7 +238,7 @@ export default function Login() {
           </button>
 
           {message && (
-            <p style={{ marginTop: 16, padding: 12, background: message.includes('Could not') ? 'rgba(240,100,100,0.3)' : 'rgba(100,200,100,0.3)', color: '#fff', borderRadius: 12, fontSize: 14 }}>{message}</p>
+            <p role="alert" id="forgot-message" style={{ marginTop: 16, padding: 12, background: message.includes('Could not') ? 'rgba(240,100,100,0.3)' : 'rgba(100,200,100,0.3)', color: '#fff', borderRadius: 12, fontSize: 14 }}>{message}</p>
           )}
         </div>
       </div>
@@ -256,20 +257,20 @@ export default function Login() {
           {isSignUp && (
             <>
               <div style={{ marginBottom: 16 }}>
-                <label style={labelStyle}>Username</label>
-                <input type="text" value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="Unique display name" minLength={2} className="ch-input" />
+                <label htmlFor="signup-username" style={labelStyle}>Username</label>
+                <input id="signup-username" type="text" value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="Unique display name" minLength={2} className="ch-input" aria-invalid={!!message && (message.includes('Username') || message.includes('username'))} aria-describedby={message ? 'login-message' : undefined} />
               </div>
               <div style={{ marginBottom: 16 }}>
-                <label style={labelStyle}>First name</label>
-                <input type="text" value={firstName} onChange={(e) => setFirstName(e.target.value)} required placeholder="First name" className="ch-input" />
+                <label htmlFor="signup-firstname" style={labelStyle}>First name</label>
+                <input id="signup-firstname" type="text" value={firstName} onChange={(e) => setFirstName(e.target.value)} required placeholder="First name" className="ch-input" aria-invalid={!!message && message.includes('first name')} aria-describedby={message ? 'login-message' : undefined} />
               </div>
               <div style={{ marginBottom: 16 }}>
-                <label style={labelStyle}>Last name</label>
-                <input type="text" value={lastName} onChange={(e) => setLastName(e.target.value)} required placeholder="Last name" className="ch-input" />
+                <label htmlFor="signup-lastname" style={labelStyle}>Last name</label>
+                <input id="signup-lastname" type="text" value={lastName} onChange={(e) => setLastName(e.target.value)} required placeholder="Last name" className="ch-input" aria-invalid={!!message && message.includes('last name')} aria-describedby={message ? 'login-message' : undefined} />
               </div>
               <div style={{ marginBottom: 16 }}>
-                <label style={labelStyle}>Date of birth</label>
-                <input type="date" value={dateOfBirth} onChange={(e) => { setDateOfBirth(e.target.value); setParentalConsent(false); }} required className="ch-input" />
+                <label htmlFor="signup-dob" style={labelStyle}>Date of birth</label>
+                <input id="signup-dob" type="date" value={dateOfBirth} onChange={(e) => { setDateOfBirth(e.target.value); setParentalConsent(false); }} required className="ch-input" aria-invalid={!!message && (message.includes('13') || message.includes('Date of birth') || message.includes('date of birth'))} aria-describedby={message ? 'login-message' : undefined} />
                 {isUnderAge && (dateOfBirth || '').trim() && (
                   <p style={{ margin: '8px 0 0 0', fontSize: 13, color: 'rgba(255,180,180,0.95)' }}>You must be at least 13 years old to use Crown Hub.</p>
                 )}
@@ -285,28 +286,28 @@ export default function Login() {
               {role === 'director' && (
                 <>
                   <div style={{ marginBottom: 16 }}>
-                    <label style={labelStyle}>Address</label>
-                    <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} required={role === 'director'} placeholder="Street address, city, state, zip" className="ch-input" />
+                    <label htmlFor="signup-address" style={labelStyle}>Address</label>
+                    <input id="signup-address" type="text" value={address} onChange={(e) => setAddress(e.target.value)} required={role === 'director'} placeholder="Street address, city, state, zip" className="ch-input" aria-invalid={!!message && message.includes('Address')} aria-describedby={message ? 'login-message' : undefined} />
                   </div>
                   <div style={{ marginBottom: 16 }}>
-                    <label style={labelStyle}>Phone number</label>
-                    <input type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} required={role === 'director'} placeholder="Phone number" className="ch-input" />
+                    <label htmlFor="signup-phone" style={labelStyle}>Phone number</label>
+                    <input id="signup-phone" type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} required={role === 'director'} placeholder="Phone number" className="ch-input" aria-invalid={!!message && message.includes('phone')} aria-describedby={message ? 'login-message' : undefined} />
                   </div>
                 </>
               )}
               {role === 'vendor' && (
                 <>
                   <div style={{ marginBottom: 16 }}>
-                    <label style={labelStyle}>Legal business name</label>
-                    <input type="text" value={businessLegalName} onChange={(e) => setBusinessLegalName(e.target.value)} required={role === 'vendor'} placeholder="Official business name as registered" className="ch-input" />
+                    <label htmlFor="signup-business-name" style={labelStyle}>Legal business name</label>
+                    <input id="signup-business-name" type="text" value={businessLegalName} onChange={(e) => setBusinessLegalName(e.target.value)} required={role === 'vendor'} placeholder="Official business name as registered" className="ch-input" aria-invalid={!!message && message.includes('business')} aria-describedby={message ? 'login-message' : undefined} />
                   </div>
                   <div style={{ marginBottom: 16 }}>
-                    <label style={labelStyle}>Business address</label>
-                    <input type="text" value={businessAddress} onChange={(e) => setBusinessAddress(e.target.value)} required={role === 'vendor'} placeholder="Street address, city, state, zip" className="ch-input" />
+                    <label htmlFor="signup-business-address" style={labelStyle}>Business address</label>
+                    <input id="signup-business-address" type="text" value={businessAddress} onChange={(e) => setBusinessAddress(e.target.value)} required={role === 'vendor'} placeholder="Street address, city, state, zip" className="ch-input" aria-invalid={!!message && message.includes('business')} aria-describedby={message ? 'login-message' : undefined} />
                   </div>
                   <div style={{ marginBottom: 16 }}>
-                    <label style={labelStyle}>Business type</label>
-                    <select value={businessType} onChange={(e) => setBusinessType(e.target.value)} required={role === 'vendor'} className="ch-input">
+                    <label htmlFor="signup-business-type" style={labelStyle}>Business type</label>
+                    <select id="signup-business-type" value={businessType} onChange={(e) => setBusinessType(e.target.value)} required={role === 'vendor'} className="ch-input" aria-invalid={!!message && message.includes('business')} aria-describedby={message ? 'login-message' : undefined}>
                       <option value="">Select type</option>
                       {VENDOR_BUSINESS_TYPES.map((t) => (
                         <option key={t.value} value={t.value}>{t.label}</option>
@@ -318,12 +319,12 @@ export default function Login() {
             </>
           )}
           <div style={{ marginBottom: 16 }}>
-            <label style={labelStyle}>Email</label>
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required className="ch-input" />
+            <label htmlFor="login-email" style={labelStyle}>Email</label>
+            <input id="login-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required className="ch-input" aria-invalid={!!message && (message.includes('email') || message.includes('Email') || message.includes('auth/'))} aria-describedby={message ? 'login-message' : undefined} />
           </div>
           <div style={{ marginBottom: 16 }}>
-            <label style={labelStyle}>Password</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} className="ch-input" />
+            <label htmlFor="login-password" style={labelStyle}>Password</label>
+            <input id="login-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={6} className="ch-input" aria-invalid={!!message && message.includes('password')} aria-describedby={message ? 'login-message' : undefined} />
           </div>
           {isSignUp && (
             <div style={{ marginBottom: 16 }}>
@@ -343,8 +344,9 @@ export default function Login() {
           )}
           {isSignUp && (
             <div style={{ marginBottom: 16 }}>
-              <label style={labelStyle}>Role</label>
+              <label htmlFor="signup-role" style={labelStyle}>Role</label>
               <select
+                id="signup-role"
                 value={(role === 'admin' && (email || '').trim().toLowerCase() !== ADMIN_EMAIL) ? 'user' : role}
                 onChange={(e) => setRole(e.target.value)}
                 className="ch-input"
@@ -394,7 +396,7 @@ export default function Login() {
         )}
 
         {message && (
-          <p style={{ marginTop: 16, padding: 12, background: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.95)', borderRadius: 12, fontSize: 14 }}>{message}</p>
+          <p role="alert" id="login-message" style={{ marginTop: 16, padding: 12, background: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.95)', borderRadius: 12, fontSize: 14 }}>{message}</p>
         )}
       </div>
     </div>

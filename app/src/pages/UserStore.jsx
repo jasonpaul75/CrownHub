@@ -113,7 +113,7 @@ export default function UserStore() {
 
       <div style={{ ...boxStyle, marginTop: 44 }}>
         <h1 style={{ margin: '0 0 8px', fontFamily: fontSerif, fontSize: 24, color: gold }}>
-          {profile?.username ? `@${profile.username}` : 'User'}'s Store
+          {(profile?.username ? `@${profile.username}` : 'User')}&apos;s Store
         </h1>
         <Link to={`/user/profile/${userId}`} style={{ color: goldLight, fontSize: 14, textDecoration: 'none' }}>View profile →</Link>
       </div>

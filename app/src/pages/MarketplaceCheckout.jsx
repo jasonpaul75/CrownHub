@@ -9,7 +9,7 @@ import { calculateSellerBreakdown, calculateFeeBreakdown, FEE_DISCLOSURE } from 
 export default function MarketplaceCheckout() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { cart, bySeller, cartTotalCents, cartCount, clearCart } = useCart()
+  const { cart, bySeller, cartCount, clearCart } = useCart()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [email, setEmail] = useState('')

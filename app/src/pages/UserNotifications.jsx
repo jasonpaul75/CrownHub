@@ -1,8 +1,8 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { collection, onSnapshot, query, where, orderBy, limit, updateDoc, doc } from 'firebase/firestore'
+import { collection, onSnapshot, query, orderBy, limit, updateDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase'
-import { cardGlass, gold, goldLight, fontSerif } from '../theme'
+import { cardGlass, gold, fontSerif } from '../theme'
 
 export default function UserNotifications() {
   const currentUserId = auth.currentUser?.uid

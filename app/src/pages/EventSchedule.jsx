@@ -18,24 +18,35 @@ function parseLegacySchedule(schedule) {
 
 export default function EventSchedule() {
   const ctx = useContext(EventDetailContext)
-  if (!ctx) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>EventSchedule must be used within EventDetailLayout.</div>
-
-  const { eventId, navigate, event, loadEvent, setMessage, box, inputStyle, btnPrimary, uploadScheduleLogo, removeScheduleLogo, saving, setSaving, updateDoc, doc, db } = ctx
-
   const logoInputRef = useRef(null)
-
   const [sections, setSections] = useState([])
   const [editing, setEditing] = useState(null)
   const [editingValue, setEditingValue] = useState('')
   const [newItemBySection, setNewItemBySection] = useState({})
 
   useEffect(() => {
+    if (!ctx?.event) return
+    const event = ctx.event
     if (event?.scheduleSections && Array.isArray(event.scheduleSections) && event.scheduleSections.length > 0) {
       setSections(event.scheduleSections.map((s) => ({ header: s.header || '', items: [...(s.items || [])] })))
     } else {
       setSections(parseLegacySchedule(event?.schedule))
     }
-  }, [event?.scheduleSections, event?.schedule])
+  }, [ctx?.event])
+
+  useEffect(() => {
+    if (!ctx?.setDirty || !ctx?.event) return
+    const event = ctx.event
+    const savedSections = event?.scheduleSections && Array.isArray(event.scheduleSections) && event.scheduleSections.length > 0
+      ? event.scheduleSections.map((s) => ({ header: s.header || '', items: [...(s.items || [])] }))
+      : parseLegacySchedule(event?.schedule)
+    const sectionsDiffer = JSON.stringify(sections) !== JSON.stringify(savedSections)
+    ctx.setDirty(sectionsDiffer)
+  }, [ctx, sections])
+
+  if (!ctx) return <div style={{ padding: 24, textAlign: 'center', color: '#fff' }}>EventSchedule must be used within EventDetailLayout.</div>
+
+  const { eventId, navigate, event, loadEvent, setMessage, showToast, box, inputStyle, btnPrimary, uploadScheduleLogo, removeScheduleLogo, saving, setSaving, updateDoc, doc, db, setDirty } = ctx
 
   async function saveSchedule() {
     setMessage('')
@@ -44,7 +55,8 @@ export default function EventSchedule() {
       const flat = toFlatSchedule(sections)
       await updateDoc(doc(db, 'events', eventId), { scheduleSections: sections, schedule: flat })
       loadEvent()
-      setMessage('Schedule saved.')
+      setDirty?.(false)
+      showToast('Schedule saved.')
     } catch (err) {
       setMessage(err?.message || 'Could not save schedule.')
     }
