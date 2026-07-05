@@ -1,22 +1,85 @@
 import { useState, useEffect } from 'react'
-import { useParams, useNavigate, Link, Outlet } from 'react-router-dom'
+import { useParams, useNavigate, useLocation, NavLink, Outlet } from 'react-router-dom'
 import {
   doc, getDoc, collection, addDoc, getDocs, deleteDoc, updateDoc, setDoc,
   arrayUnion, arrayRemove,
 } from 'firebase/firestore'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
 import { auth, db, storage, functions, httpsCallable } from '../firebase'
-import { signOut } from 'firebase/auth'
 import { useDirectorContext } from '../DirectorContext'
 import { DirectorUpgradePrompt } from './DirectorPaywall'
 import { getCriteriaList } from '../criteriaUtils'
 import { getErrorMessage } from '../errorMessages'
+import { logDirectorAction } from '../lib/auditLog'
+import { deleteContestantRelatedData } from '../lib/contestantCleanup'
+import { normalizeContestantAreaIds } from '../lib/contestantAreaIds'
 import { EventDetailContext } from '../EventDetailContext'
+import { useToast } from '../context/ToastContext'
+import { useUnsavedChanges } from '../hooks/useUnsavedChanges'
+import UnsavedChangesPrompt from '../components/UnsavedChangesPrompt'
 import { cardGlass } from '../theme'
 
 const MAX_CRITERIA_PER_AREA = 5
 
 const SUBCOLLECTIONS = ['contestants', 'judges', 'areas', 'areaResults', 'divisions', 'supremeDivisions', 'deductions', 'posts', 'products', 'services', 'orders', 'scores', 'userScores', 'userVotes', 'ticketedPortions', 'tickets', '_meta']
+
+const EVENT_TABS = [
+  { path: '', label: 'Home' },
+  { path: 'management', label: 'Management' },
+  { path: 'judging', label: 'Judging' },
+  { path: 'store', label: 'Store' },
+  { path: 'scores', label: 'Results' },
+  { path: 'social', label: 'Social' },
+  { path: 'messages', label: 'Messages' },
+  { path: 'schedule', label: 'Schedule' },
+]
+
+function EventSubNav({ eventId }) {
+  const location = useLocation()
+  const base = `/director/event/${eventId}`
+  const currentPath = location.pathname.replace(base, '').replace(/^\//, '').split('/')[0] || ''
+  return (
+    <nav
+      role="navigation"
+      aria-label="Event sections"
+      style={{
+        display: 'flex',
+        gap: 8,
+        overflowX: 'auto',
+        padding: '12px 0 16px',
+        marginBottom: 8,
+        WebkitOverflowScrolling: 'touch',
+        scrollbarWidth: 'thin',
+      }}
+    >
+      {EVENT_TABS.map(({ path, label }) => {
+        const to = path ? `${base}/${path}` : base
+        const isActive = path ? currentPath === path : !currentPath
+        return (
+          <NavLink
+            key={path || 'home'}
+            to={to}
+            end={!path}
+            style={{
+              flexShrink: 0,
+              padding: '8px 14px',
+              fontSize: 14,
+              fontWeight: isActive ? 600 : 500,
+              color: isActive ? '#1a1428' : 'rgba(255,255,255,0.9)',
+              background: isActive ? 'var(--ch-gold-light)' : 'rgba(255,255,255,0.15)',
+              border: `1px solid ${isActive ? 'var(--ch-gold-dark)' : 'rgba(255,255,255,0.3)'}`,
+              borderRadius: 10,
+              textDecoration: 'none',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {label}
+          </NavLink>
+        )
+      })}
+    </nav>
+  )
+}
 
 export default function EventDetailLayout() {
   const { eventId } = useParams()
@@ -42,8 +105,8 @@ export default function EventDetailLayout() {
   const [deductions, setDeductions] = useState({}) // { contestantId_areaId: { deduction, comment } }
   const [deductionForm, setDeductionForm] = useState({}) // { contestantId_areaId: { deduction, comment } }
   const [addDeductionForm, setAddDeductionForm] = useState({ contestantId: '', areaId: '', deduction: '', comment: '' })
-  const [areaWeightEdit, setAreaWeightEdit] = useState({}) // { areaId: string }
   const [stationLinkCopied, setStationLinkCopied] = useState(null) // judgeId when just copied
+  const [stationLinkSmsSent, setStationLinkSmsSent] = useState(null) // judgeId when SMS just sent
   const [stationLinkError, setStationLinkError] = useState('')
   const [connectLoading, setConnectLoading] = useState(false)
   const [products, setProducts] = useState([])
@@ -56,6 +119,38 @@ export default function EventDetailLayout() {
   const [showFinishConfirm, setShowFinishConfirm] = useState(false)
   const [ticketedPortions, setTicketedPortions] = useState([])
   const [portionForm, setPortionForm] = useState({ name: '', price: '', dateTime: '', capacity: '' })
+  const [parentDirty, setParentDirty] = useState(false)
+  const [childDirty, setChildDirty] = useState(false)
+  const isDirty = parentDirty || childDirty
+  const setDirty = (v) => setChildDirty(!!v)
+  const location = useLocation()
+
+  const { showToast } = useToast()
+  const { blocker } = useUnsavedChanges(isDirty)
+
+  // Sync parent form dirty state; children use setDirty for their local state
+  useEffect(() => {
+    const hasContent =
+      (contestantForm?.name || contestantForm?.number || contestantForm?.email || contestantForm?.phone || contestantForm?.photoUrl) ||
+      (judgeForm?.name || judgeForm?.email || judgeForm?.photoUrl) ||
+      areaForm ||
+      Object.values(criteriaForms || {}).some(Boolean) ||
+      divisionForm ||
+      Object.keys(deductionForm || {}).length > 0 ||
+      (addDeductionForm?.contestantId || addDeductionForm?.areaId || addDeductionForm?.deduction || addDeductionForm?.comment) ||
+      (productForm?.name || productForm?.price || productForm?.description || productForm?.imageUrl) ||
+      productEditing ||
+      (serviceForm?.name || serviceForm?.price || serviceForm?.description) ||
+      serviceEditing ||
+      (portionForm?.name || portionForm?.price || portionForm?.dateTime || portionForm?.capacity) ||
+      signUpFeeInput
+    setParentDirty(!!hasContent)
+  }, [contestantForm, judgeForm, areaForm, criteriaForms, divisionForm, deductionForm, addDeductionForm, productForm, productEditing, serviceForm, serviceEditing, portionForm, signUpFeeInput])
+
+  // Reset child dirty when navigating between tabs
+  useEffect(() => {
+    setChildDirty(false)
+  }, [location.pathname])
 
   function loadEvent() {
     if (!eventId) return
@@ -168,17 +263,22 @@ export default function EventDetailLayout() {
       setLoading(false)
     }
     init()
+    // Intentionally only when eventId changes — avoid re-fetch storms; loaders close over latest callbacks per render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- mount/eventId only
   }, [eventId])
 
-  // Migrate judgeEmails for events created before we added this field
+  // Keep judgeEmails on the event in sync with judge docs (lowercase for auth token + rules match)
   useEffect(() => {
     if (!eventId || !event || judges.length === 0) return
-    const emails = event.judgeEmails || []
-    if (emails.length > 0) return
-    const judgeEmails = judges.map((j) => j.email).filter(Boolean)
-    if (judgeEmails.length === 0) return
-    updateDoc(doc(db, 'events', eventId), { judgeEmails }).catch(() => {})
-  }, [eventId, event?.id, judges.length])
+    const fromJudges = [...new Set(judges.map((j) => (j.email || '').trim().toLowerCase()).filter((e) => e.includes('@')))]
+    const current = event.judgeEmails || []
+    const same =
+      fromJudges.length === current.length &&
+      fromJudges.every((e) => current.includes(e)) &&
+      current.every((e) => fromJudges.includes((e || '').toLowerCase()))
+    if (fromJudges.length === 0 || same) return
+    updateDoc(doc(db, 'events', eventId), { judgeEmails: fromJudges }).catch(() => {})
+  }, [eventId, event, judges])
 
   async function addContestant(e) {
     e.preventDefault()
@@ -187,7 +287,7 @@ export default function EventDetailLayout() {
     try {
       const registrationEnabled = !!event?.registrationEnabled
       if (registrationEnabled) {
-        const emailTrim = (contestantForm.email || '').trim()
+        const emailTrim = (contestantForm.email || '').trim().toLowerCase()
         if (!emailTrim || !emailTrim.includes('@')) {
           setMessage('Email is required to send the QR code.')
           setSaving(false)
@@ -209,12 +309,13 @@ export default function EventDetailLayout() {
             const uploadedUrl = await uploadHeadshot('contestants', data.contestantId, contestantForm.photoFile)
             await updateDoc(doc(db, 'events', eventId, 'contestants', data.contestantId), { photoUrl: uploadedUrl })
           } catch (upErr) {
-            setMessage('Contestant added and email sent. Photo upload failed — use Photo URL to add later.')
+            showToast('Contestant added and email sent. Photo upload failed — use Photo URL to add later.')
           }
         }
         setContestantForm({ name: '', number: '', email: '', phone: '', photoFile: null, photoUrl: '' })
         loadContestants()
-        setMessage('Contestant added. QR code and invoice emailed.')
+        await logDirectorAction(eventId, 'contestant_add', { name: contestantForm.name.trim(), email: emailTrim })
+        showToast('Contestant added. QR code and invoice emailed.')
       } else {
         let photoUrl = (contestantForm.photoUrl || '').trim() || null
         const mandatoryAreaIds = areas.filter((a) => a.mandatory !== false).map((a) => a.id)
@@ -236,7 +337,8 @@ export default function EventDetailLayout() {
         }
         setContestantForm({ name: '', number: '', email: '', phone: '', photoFile: null, photoUrl: '' })
         loadContestants()
-        setMessage('Contestant added.')
+        await logDirectorAction(eventId, 'contestant_add', { name: contestantForm.name.trim() })
+        showToast('Contestant added.')
       }
     } catch (err) {
       setMessage(err.message || 'Could not add contestant.')
@@ -273,7 +375,7 @@ export default function EventDetailLayout() {
       const url = await getDownloadURL(storageRef)
       await updateDoc(doc(db, 'events', eventId), { storeBackgroundUrl: url })
       loadEvent()
-      setMessage('Store background uploaded.')
+      showToast('Store background uploaded.')
     } catch (err) {
       setMessage(formatUploadError(err))
     }
@@ -285,7 +387,7 @@ export default function EventDetailLayout() {
     try {
       await updateDoc(doc(db, 'events', eventId), { storeBackgroundUrl: null })
       loadEvent()
-      setMessage('Store background removed.')
+      showToast('Store background removed.')
     } catch (err) {
       setMessage(err.message || 'Could not remove.')
     }
@@ -303,7 +405,7 @@ export default function EventDetailLayout() {
       const url = await getDownloadURL(storageRef)
       await updateDoc(doc(db, 'events', eventId), { scheduleLogoUrl: url })
       loadEvent()
-      setMessage('Pageant logo uploaded.')
+      showToast('Pageant logo uploaded.')
     } catch (err) {
       setMessage(formatUploadError(err))
     }
@@ -315,16 +417,39 @@ export default function EventDetailLayout() {
     try {
       await updateDoc(doc(db, 'events', eventId), { scheduleLogoUrl: null })
       loadEvent()
-      setMessage('Pageant logo removed.')
+      showToast('Pageant logo removed.')
     } catch (err) {
       setMessage(err.message || 'Could not remove.')
     }
   }
 
   async function removeContestant(id) {
+    const item = contestants.find((c) => c.id === id)
+    if (!item) return
+    const { id: _docId, ...data } = item
     try {
+      const cleaned = await deleteContestantRelatedData(db, eventId, id)
       await deleteDoc(doc(db, 'events', eventId, 'contestants', id))
+      await logDirectorAction(eventId, 'contestant_remove', {
+        contestantId: id,
+        contestantName: item.name,
+        scoresRemoved: cleaned.scores,
+        deductionsRemoved: cleaned.deductions,
+        areaResultsUpdated: cleaned.areaResults,
+      })
       loadContestants()
+      const extra =
+        cleaned.scores > 0 || cleaned.deductions > 0
+          ? ` Removed ${cleaned.scores} score record(s) and ${cleaned.deductions} deduction(s).`
+          : ''
+      showToast(`Contestant removed.${extra}`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            setDoc(doc(db, 'events', eventId, 'contestants', id), data).then(loadContestants).catch((e) => showToast(e.message || 'Could not restore.', 'error'))
+          },
+        },
+      })
     } catch (err) {
       setMessage(err.message || 'Could not remove contestant.')
     }
@@ -333,32 +458,37 @@ export default function EventDetailLayout() {
   async function addJudge(e) {
     e.preventDefault()
     setMessage('')
+    const name = judgeForm.name.trim() || null
+    if (!name) {
+      setMessage('Enter a judge name.')
+      return
+    }
+    const photoUrl = (judgeForm.photoUrl || '').trim() || null
+    const nextNum = judges.filter((j) => !j._pending).length === 0 ? 1 : Math.max(...judges.filter((j) => !j._pending).map((j) => j.number || 0), 0) + 1
+    const pendingId = `_pending_${Date.now()}`
+    const photoFileToUpload = judgeForm.photoFile
+    const pendingJudge = { id: pendingId, name, photoUrl, number: nextNum, _pending: true }
+    setJudges((prev) => [...prev, pendingJudge])
+    setJudgeForm({ name: '', photoFile: null, photoUrl: '' })
     setSaving(true)
     try {
-      const name = judgeForm.name.trim() || null
-      if (!name) {
-        setMessage('Enter a judge name.')
-        setSaving(false)
-        return
-      }
-      let photoUrl = (judgeForm.photoUrl || '').trim() || null
-      const nextNum = judges.length === 0 ? 1 : Math.max(...judges.map((j) => j.number || 0), 0) + 1
       const docRef = await addDoc(collection(db, 'events', eventId, 'judges'), {
         name,
         photoUrl,
         number: nextNum,
       })
-      if (!photoUrl && judgeForm.photoFile) {
+      if (!photoUrl && photoFileToUpload) {
         try {
-          const uploadedUrl = await uploadHeadshot('judges', docRef.id, judgeForm.photoFile)
+          const uploadedUrl = await uploadHeadshot('judges', docRef.id, photoFileToUpload)
           await updateDoc(doc(db, 'events', eventId, 'judges', docRef.id), { photoUrl: uploadedUrl })
         } catch (upErr) {
-          setMessage('Photo upload requires a paid plan. Use "Photo URL" instead.')
+          showToast('Photo upload requires a paid plan. Use "Photo URL" instead.')
         }
       }
-      setJudgeForm({ name: '', photoFile: null, photoUrl: '' })
       loadJudges()
     } catch (err) {
+      setJudges((prev) => prev.filter((j) => j.id !== pendingId))
+      setJudgeForm({ name, photoFile: photoFileToUpload, photoUrl: photoUrl || '' })
       setMessage(err.message || 'Could not add judge.')
     }
     setSaving(false)
@@ -372,7 +502,7 @@ export default function EventDetailLayout() {
       await updateDoc(doc(db, 'events', eventId, 'contestants', contestantId), { photoUrl: trimmed })
       setPhotoUrlEdit((p) => ({ ...p, [contestantId]: '' }))
       loadContestants()
-      setMessage('Photo URL saved.')
+      showToast('Photo URL saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save.')
     }
@@ -386,7 +516,7 @@ export default function EventDetailLayout() {
       await updateDoc(doc(db, 'events', eventId, 'judges', judgeId), { photoUrl: trimmed })
       setPhotoUrlEdit((p) => ({ ...p, [judgeId]: '' }))
       loadJudges()
-      setMessage('Photo URL saved.')
+      showToast('Photo URL saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save.')
     }
@@ -399,7 +529,7 @@ export default function EventDetailLayout() {
       const url = await uploadHeadshot('contestants', contestantId, file)
       await updateDoc(doc(db, 'events', eventId, 'contestants', contestantId), { photoUrl: url })
       loadContestants()
-      setMessage('Photo uploaded.')
+      showToast('Photo uploaded.')
     } catch (err) {
       setMessage(formatUploadError(err))
     } finally {
@@ -414,7 +544,7 @@ export default function EventDetailLayout() {
       const url = await uploadHeadshot('judges', judgeId, file)
       await updateDoc(doc(db, 'events', eventId, 'judges', judgeId), { photoUrl: url })
       loadJudges()
-      setMessage('Photo uploaded.')
+      showToast('Photo uploaded.')
     } catch (err) {
       setMessage(formatUploadError(err))
     } finally {
@@ -423,13 +553,36 @@ export default function EventDetailLayout() {
   }
 
   async function removeJudge(id) {
+    const j = judges.find((x) => x.id === id)
+    if (!j) return
+    if (j._pending) {
+      setJudges((prev) => prev.filter((x) => x.id !== id))
+      showToast('Judge removed.')
+      return
+    }
+    const { id: _docId, ...data } = j
     try {
-      const j = judges.find((x) => x.id === id)
       if (j?.email) {
-        await updateDoc(doc(db, 'events', eventId), { judgeEmails: arrayRemove(j.email) })
+        const je = (j.email || '').trim().toLowerCase()
+        await updateDoc(doc(db, 'events', eventId), { judgeEmails: arrayRemove(je) })
       }
       await deleteDoc(doc(db, 'events', eventId, 'judges', id))
       loadJudges()
+      showToast('Judge removed.', {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            setDoc(doc(db, 'events', eventId, 'judges', id), data)
+              .then(() =>
+                j?.email
+                  ? updateDoc(doc(db, 'events', eventId), { judgeEmails: arrayUnion((j.email || '').trim().toLowerCase()) }).then(() => {})
+                  : Promise.resolve()
+              )
+              .then(loadJudges)
+              .catch((e) => showToast(e.message || 'Could not restore.', 'error'))
+          },
+        },
+      })
     } catch (err) {
       setMessage(err.message || 'Could not remove judge.')
     }
@@ -438,18 +591,24 @@ export default function EventDetailLayout() {
   async function addArea(e) {
     e.preventDefault()
     if (!areaForm.trim()) return
+    const name = areaForm.trim()
     setMessage('')
+    const maxOrder = Math.max(-1, ...areas.filter((a) => !a._pending).map((a) => a.order ?? 999))
+    const pendingId = `_pending_${Date.now()}`
+    const pendingArea = { id: pendingId, name, criteria: [], order: maxOrder + 1, _pending: true }
+    setAreas((prev) => [...prev, pendingArea])
+    setAreaForm('')
     setSaving(true)
     try {
-      const maxOrder = Math.max(-1, ...areas.map((a) => a.order ?? 999))
       await addDoc(collection(db, 'events', eventId, 'areas'), {
-        name: areaForm.trim(),
+        name,
         criteria: [],
         order: maxOrder + 1,
       })
-      setAreaForm('')
       loadAreas()
     } catch (err) {
+      setAreas((prev) => prev.filter((a) => a.id !== pendingId))
+      setAreaForm(name)
       setMessage(err.message || 'Could not add area.')
     }
     setSaving(false)
@@ -506,6 +665,11 @@ export default function EventDetailLayout() {
   }
 
   async function removeArea(id) {
+    const a = areas.find((x) => x.id === id)
+    if (a?._pending) {
+      setAreas((prev) => prev.filter((x) => x.id !== id))
+      return
+    }
     try {
       await deleteDoc(doc(db, 'events', eventId, 'areas', id))
       loadAreas()
@@ -517,18 +681,24 @@ export default function EventDetailLayout() {
   async function addDivision(e) {
     e.preventDefault()
     if (!divisionForm.trim()) return
+    const name = divisionForm.trim()
     setMessage('')
+    const maxOrder = Math.max(-1, ...divisions.filter((d) => !d._pending).map((d) => d.order ?? 999))
+    const pendingId = `_pending_${Date.now()}`
+    const pendingDivision = { id: pendingId, name, order: maxOrder + 1, _pending: true }
+    setDivisions((prev) => [...prev, pendingDivision])
+    setDivisionForm('')
     setSaving(true)
     try {
-      const maxOrder = Math.max(-1, ...divisions.map((d) => d.order ?? 999))
       await addDoc(collection(db, 'events', eventId, 'divisions'), {
-        name: divisionForm.trim(),
+        name,
         order: maxOrder + 1,
       })
-      setDivisionForm('')
       loadDivisions()
-      setMessage('Division added.')
+      showToast('Division added.')
     } catch (err) {
+      setDivisions((prev) => prev.filter((d) => d.id !== pendingId))
+      setDivisionForm(name)
       setMessage(err.message || 'Could not add division.')
     }
     setSaving(false)
@@ -539,13 +709,18 @@ export default function EventDetailLayout() {
     try {
       await updateDoc(doc(db, 'events', eventId, 'divisions', id), updates)
       loadDivisions()
-      setMessage('Division updated.')
+      showToast('Division updated.')
     } catch (err) {
       setMessage(err.message || 'Could not update division.')
     }
   }
 
   async function removeDivision(id) {
+    const d = divisions.find((x) => x.id === id)
+    if (d?._pending) {
+      setDivisions((prev) => prev.filter((x) => x.id !== id))
+      return
+    }
     try {
       await deleteDoc(doc(db, 'events', eventId, 'divisions', id))
       loadDivisions()
@@ -566,7 +741,8 @@ export default function EventDetailLayout() {
         order: maxOrder + 1,
       })
       loadSupremeDivisions()
-      setMessage('Supreme division added.')
+      await logDirectorAction(eventId, 'supreme_division_add', { name, divisionIds })
+      showToast('Supreme division added.')
     } catch (err) {
       setMessage(err.message || 'Could not add supreme division.')
     }
@@ -578,7 +754,8 @@ export default function EventDetailLayout() {
     try {
       await updateDoc(doc(db, 'events', eventId, 'supremeDivisions', id), updates)
       loadSupremeDivisions()
-      setMessage('Supreme division updated.')
+      await logDirectorAction(eventId, 'supreme_division_update', { id, updates })
+      showToast('Supreme division updated.')
     } catch (err) {
       setMessage(err.message || 'Could not update.')
     }
@@ -588,7 +765,8 @@ export default function EventDetailLayout() {
     try {
       await deleteDoc(doc(db, 'events', eventId, 'supremeDivisions', id))
       loadSupremeDivisions()
-      setMessage('Supreme division removed.')
+      await logDirectorAction(eventId, 'supreme_division_remove', { id })
+      showToast('Supreme division removed.')
     } catch (err) {
       setMessage(err.message || 'Could not remove supreme division.')
     }
@@ -608,7 +786,7 @@ export default function EventDetailLayout() {
         updateDoc(doc(db, 'events', eventId, 'supremeDivisions', b.id), { order: idx }),
       ])
       loadSupremeDivisions()
-      setMessage('Order updated.')
+      showToast('Order updated.')
     } catch (err) {
       setMessage(err.message || 'Could not update order.')
     }
@@ -617,9 +795,11 @@ export default function EventDetailLayout() {
   async function saveContestantSupreme(contestantId, supreme) {
     setMessage('')
     try {
+      const c = contestants.find((x) => x.id === contestantId)
       await updateDoc(doc(db, 'events', eventId, 'contestants', contestantId), { supreme: !!supreme })
+      await logDirectorAction(eventId, 'contestant_supreme', { contestantId, supreme: !!supreme, contestantName: c?.name })
       loadContestants()
-      setMessage('Supreme eligibility saved.')
+      showToast('Supreme eligibility saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save.')
     }
@@ -635,7 +815,7 @@ export default function EventDetailLayout() {
     try {
       await updateDoc(doc(db, 'events', eventId, 'areas', areaId), { weight: w })
       loadAreas()
-      setMessage('Weight saved.')
+      showToast('Weight saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save weight.')
     }
@@ -646,7 +826,7 @@ export default function EventDetailLayout() {
     try {
       await updateDoc(doc(db, 'events', eventId, 'areas', areaId), { mandatory: !!mandatory })
       loadAreas()
-      setMessage('Competition type saved.')
+      showToast('Competition type saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save.')
     }
@@ -657,7 +837,7 @@ export default function EventDetailLayout() {
     try {
       await updateDoc(doc(db, 'events', eventId, 'areas', areaId), { useCriterionWeights: !!useCriterionWeights })
       loadAreas()
-      setMessage('Saved.')
+      showToast('Saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save.')
     }
@@ -677,7 +857,7 @@ export default function EventDetailLayout() {
         updateDoc(doc(db, 'events', eventId, 'areas', b.id), { order: idx }),
       ])
       loadAreas()
-      setMessage('Order updated.')
+      showToast('Order updated.')
     } catch (err) {
       setMessage(err.message || 'Could not update order.')
     }
@@ -697,7 +877,7 @@ export default function EventDetailLayout() {
         updateDoc(doc(db, 'events', eventId, 'divisions', b.id), { order: idx }),
       ])
       loadDivisions()
-      setMessage('Order updated.')
+      showToast('Order updated.')
     } catch (err) {
       setMessage(err.message || 'Could not update order.')
     }
@@ -705,15 +885,27 @@ export default function EventDetailLayout() {
 
   async function saveContestantAreasAndDivision(contestantId, areaIds, divisionId) {
     setMessage('')
+    const mandatoryAreaIds = areas.filter((a) => a.mandatory !== false).map((a) => a.id)
+    const optionalAreaIds = areas.filter((a) => a.mandatory === false).map((a) => a.id)
+    const normalized = normalizeContestantAreaIds(areaIds, mandatoryAreaIds, optionalAreaIds)
     try {
       await updateDoc(doc(db, 'events', eventId, 'contestants', contestantId), {
-        areaIds: areaIds || [],
+        areaIds: normalized,
         divisionId: divisionId || null,
       })
+      const c = contestants.find((x) => x.id === contestantId)
+      await logDirectorAction(eventId, 'contestant_update', {
+        contestantId,
+        contestantName: c?.name,
+        areaIds: normalized,
+        divisionId,
+      })
       loadContestants()
-      setMessage('Assignment saved.')
+      showToast('Assignment saved.')
     } catch (err) {
-      setMessage(err.message || 'Could not save.')
+      const msg = err.message || 'Could not save.'
+      setMessage(msg)
+      showToast(msg, { type: 'error' })
     }
   }
 
@@ -724,7 +916,20 @@ export default function EventDetailLayout() {
         divisionIds: divisionIds || [],
       })
       loadJudges()
-      setMessage('Judge divisions saved.')
+      showToast('Judge divisions saved.')
+    } catch (err) {
+      setMessage(err.message || 'Could not save.')
+    }
+  }
+
+  async function saveJudgeAreas(judgeId, areaIds) {
+    setMessage('')
+    try {
+      await updateDoc(doc(db, 'events', eventId, 'judges', judgeId), {
+        areaIds: areaIds || [],
+      })
+      loadJudges()
+      showToast('Judge areas saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save.')
     }
@@ -737,7 +942,7 @@ export default function EventDetailLayout() {
       const val = Number.isFinite(w) && w > 0 ? w : 1
       await updateDoc(doc(db, 'events', eventId, 'judges', judgeId), { weight: val })
       loadJudges()
-      setMessage('Judge weight saved.')
+      showToast('Judge weight saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save.')
     }
@@ -756,6 +961,26 @@ export default function EventDetailLayout() {
     }
   }
 
+  async function sendStationLinkSms(judgeId, phoneNumber) {
+    if (!phoneNumber?.trim()) return
+    setStationLinkError('')
+    try {
+      const sendSms = httpsCallable(functions, 'sendStationLinkSms')
+      await sendSms({ eventId, judgeId, phoneNumber: phoneNumber.trim() })
+      setStationLinkSmsSent(judgeId)
+      showToast('SMS sent.')
+      setTimeout(() => setStationLinkSmsSent(null), 2000)
+    } catch (err) {
+      let msg = err?.message || err?.details || 'Could not send SMS.'
+      // Generic 403 often means App Check or permission; give actionable hint
+      if (msg.includes('403') && !msg.toLowerCase().includes('director')) {
+        msg = 'Access denied (403). Ensure you are the event director. If App Check is enforced, verify reCAPTCHA is configured in your environment.'
+      }
+      setStationLinkError(msg)
+      showToast(msg, 'error')
+    }
+  }
+
   async function addProduct(e) {
     e.preventDefault()
     const priceCents = Math.round(parseFloat(productForm.price || 0) * 100)
@@ -764,19 +989,32 @@ export default function EventDetailLayout() {
       return
     }
     setMessage('')
+    const formData = { ...productForm }
+    const temp = {
+      id: `pending-${Date.now()}`,
+      name: formData.name.trim(),
+      price: priceCents,
+      description: (formData.description || '').trim() || null,
+      imageUrl: (formData.imageUrl || '').trim() || null,
+      _pending: true,
+    }
+    setProducts((prev) => [...prev, temp])
+    setProductForm({ name: '', price: '', description: '', imageUrl: '' })
     setSaving(true)
     try {
       await addDoc(collection(db, 'events', eventId, 'products'), {
-        name: productForm.name.trim(),
-        price: priceCents,
-        description: (productForm.description || '').trim() || null,
-        imageUrl: (productForm.imageUrl || '').trim() || null,
+        name: temp.name,
+        price: temp.price,
+        description: temp.description,
+        imageUrl: temp.imageUrl,
       })
-      setProductForm({ name: '', price: '', description: '', imageUrl: '' })
       loadProducts()
-      setMessage('Product added.')
+      showToast('Product added.')
     } catch (err) {
+      setProducts((prev) => prev.filter((p) => !p._pending))
+      setProductForm(formData)
       setMessage(err.message || 'Could not add product.')
+      showToast(err.message || 'Could not add product.', 'error')
     }
     setSaving(false)
   }
@@ -800,7 +1038,7 @@ export default function EventDetailLayout() {
       })
       setProductEditing(null)
       loadProducts()
-      setMessage('Product updated.')
+      showToast('Product updated.')
     } catch (err) {
       setMessage(err.message || 'Could not update product.')
     }
@@ -808,11 +1046,26 @@ export default function EventDetailLayout() {
   }
 
   async function removeProduct(id) {
+    const item = products.find((p) => p.id === id)
+    if (!item) return
+    if (item._pending) {
+      setProducts((prev) => prev.filter((p) => p.id !== id))
+      showToast('Removed.')
+      return
+    }
+    const { id: _docId, ...data } = item
     setMessage('')
     try {
       await deleteDoc(doc(db, 'events', eventId, 'products', id))
       loadProducts()
-      setMessage('Product removed.')
+      showToast('Product removed.', {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            setDoc(doc(db, 'events', eventId, 'products', id), data).then(loadProducts).catch((e) => showToast(e.message || 'Could not restore.', 'error'))
+          },
+        },
+      })
     } catch (err) {
       setMessage(err.message || 'Could not remove product.')
     }
@@ -826,18 +1079,30 @@ export default function EventDetailLayout() {
       return
     }
     setMessage('')
+    const formData = { ...serviceForm }
+    const temp = {
+      id: `pending-${Date.now()}`,
+      name: formData.name.trim(),
+      price: priceCents,
+      description: (formData.description || '').trim() || null,
+      _pending: true,
+    }
+    setServices((prev) => [...prev, temp])
+    setServiceForm({ name: '', price: '', description: '' })
     setSaving(true)
     try {
       await addDoc(collection(db, 'events', eventId, 'services'), {
-        name: serviceForm.name.trim(),
-        price: priceCents,
-        description: (serviceForm.description || '').trim() || null,
+        name: temp.name,
+        price: temp.price,
+        description: temp.description,
       })
-      setServiceForm({ name: '', price: '', description: '' })
       loadServices()
-      setMessage('Service added.')
+      showToast('Service added.')
     } catch (err) {
+      setServices((prev) => prev.filter((s) => !s._pending))
+      setServiceForm(formData)
       setMessage(err.message || 'Could not add service.')
+      showToast(err.message || 'Could not add service.', 'error')
     }
     setSaving(false)
   }
@@ -860,7 +1125,7 @@ export default function EventDetailLayout() {
       })
       setServiceEditing(null)
       loadServices()
-      setMessage('Service updated.')
+      showToast('Service updated.')
     } catch (err) {
       setMessage(err.message || 'Could not update service.')
     }
@@ -868,11 +1133,26 @@ export default function EventDetailLayout() {
   }
 
   async function removeService(id) {
+    const item = services.find((s) => s.id === id)
+    if (!item) return
+    if (item._pending) {
+      setServices((prev) => prev.filter((s) => s.id !== id))
+      showToast('Removed.')
+      return
+    }
+    const { id: _docId, ...data } = item
     setMessage('')
     try {
       await deleteDoc(doc(db, 'events', eventId, 'services', id))
       loadServices()
-      setMessage('Service removed.')
+      showToast('Service removed.', {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            setDoc(doc(db, 'events', eventId, 'services', id), data).then(loadServices).catch((e) => showToast(e.message || 'Could not restore.', 'error'))
+          },
+        },
+      })
     } catch (err) {
       setMessage(err.message || 'Could not remove service.')
     }
@@ -898,7 +1178,7 @@ export default function EventDetailLayout() {
       })
       setPortionForm({ name: '', price: '', dateTime: '', capacity: '' })
       loadTicketedPortions()
-      setMessage('Ticketed portion added.')
+      showToast('Ticketed portion added.')
     } catch (err) {
       setMessage(err.message || 'Could not add portion.')
     }
@@ -910,7 +1190,7 @@ export default function EventDetailLayout() {
     try {
       await deleteDoc(doc(db, 'events', eventId, 'ticketedPortions', id))
       loadTicketedPortions()
-      setMessage('Portion removed.')
+      showToast('Portion removed.')
     } catch (err) {
       setMessage(err.message || 'Could not remove portion.')
     }
@@ -921,8 +1201,13 @@ export default function EventDetailLayout() {
     setMessage('')
     try {
       const docId = `${contestantId}_${areaId}`
+      const contestant = contestants.find((c) => c.id === contestantId)
+      const area = areas.find((a) => a.id === areaId)
       if (d === 0 && !comment) {
         await deleteDoc(doc(db, 'events', eventId, 'deductions', docId))
+        await logDirectorAction(eventId, 'deduction_remove', {
+          contestantId, areaId, contestantName: contestant?.name, areaName: area?.name,
+        })
       } else {
         await setDoc(doc(db, 'events', eventId, 'deductions', docId), {
           contestantId,
@@ -930,10 +1215,14 @@ export default function EventDetailLayout() {
           deduction: d,
           comment: (comment || '').trim() || null,
         })
+        await logDirectorAction(eventId, 'deduction_save', {
+          contestantId, areaId, deduction: d, comment: (comment || '').trim() || null,
+          contestantName: contestant?.name, areaName: area?.name,
+        })
       }
       loadDeductions()
       setDeductionForm((f) => ({ ...f, [`${contestantId}_${areaId}`]: { deduction: '', comment: '' } }))
-      setMessage('Deduction saved.')
+      showToast('Deduction saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save deduction.')
     }
@@ -970,7 +1259,7 @@ export default function EventDetailLayout() {
           console.error('Could not reset paid_one_time slot:', e)
         }
       }
-      setMessage('Event finished and removed.')
+      showToast('Event finished and removed.')
       navigate('/director')
     } catch (err) {
       setMessage(getErrorMessage(err, 'Could not delete event. Please try again.'))
@@ -993,8 +1282,9 @@ export default function EventDetailLayout() {
         scoringMin: min,
         scoringMax: max,
       })
+      await logDirectorAction(eventId, 'scoring_range', { scoringMin: min, scoringMax: max })
       loadEvent()
-      setMessage('Scoring range saved.')
+      showToast('Scoring range saved.')
     } catch (err) {
       setMessage(err.message || 'Could not save.')
     }
@@ -1085,6 +1375,8 @@ style={{ padding: '10px 20px', borderRadius: 10, cursor: saving ? 'not-allowed' 
         value={{
           eventId,
           navigate,
+          isDirty,
+          setDirty,
           event,
           setEvent,
           loadEvent,
@@ -1116,6 +1408,7 @@ style={{ padding: '10px 20px', borderRadius: 10, cursor: saving ? 'not-allowed' 
           loadTicketedPortions,
           message,
           setMessage,
+          showToast,
           saving,
           setSaving,
           contestantForm,
@@ -1182,9 +1475,12 @@ style={{ padding: '10px 20px', borderRadius: 10, cursor: saving ? 'not-allowed' 
           moveDivisionOrder,
           saveContestantAreasAndDivision,
           saveJudgeDivisions,
+          saveJudgeAreas,
           saveJudgeWeight,
           copyStationLink,
+          sendStationLinkSms,
           stationLinkCopied,
+          stationLinkSmsSent,
           stationLinkError,
           addProduct,
           updateProduct,
@@ -1207,7 +1503,9 @@ style={{ padding: '10px 20px', borderRadius: 10, cursor: saving ? 'not-allowed' 
           httpsCallable,
         }}
       >
+      <UnsavedChangesPrompt blocker={blocker} />
       {message && <p style={{ padding: 12, background: message.includes('Could not') ? 'rgba(200,80,80,0.4)' : 'rgba(80,180,80,0.4)', color: '#fff', borderRadius: 12 }}>{message}</p>}
+      {!location.pathname.endsWith('/wizard') && <EventSubNav eventId={eventId} />}
       <Outlet />
       </EventDetailContext.Provider>
     </div>

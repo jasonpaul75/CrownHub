@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   doc, getDoc, collection, getDocs, setDoc, updateDoc,
@@ -6,7 +6,10 @@ import {
 import { auth, db } from '../firebase'
 import { signOut } from 'firebase/auth'
 import JudgeDimControl from '../components/JudgeDimControl'
+import SkeletonLoader from '../components/SkeletonLoader'
+import { useToast } from '../context/ToastContext'
 import { getCriteriaList, computeAreaScoreTotal } from '../criteriaUtils'
+import { persistOneJudgeContestantScores, persistAllJudgeContestantsForArea } from '../lib/judgeScoreFirestore'
 import { cardGlass } from '../theme'
 
 export default function JudgeEventScore() {
@@ -27,8 +30,14 @@ export default function JudgeEventScore() {
   const [judges, setJudges] = useState([])
   const [divisions, setDivisions] = useState([])
   const [returnedToMissedScores, setReturnedToMissedScores] = useState(false)
+  const [scoreInputMode, setScoreInputMode] = useState(() => {
+    try {
+      return localStorage.getItem('judgeScoreInputMode') || 'slider'
+    } catch { return 'slider' }
+  })
 
   const judgeEmail = auth.currentUser?.email?.toLowerCase()
+  const { showToast } = useToast()
 
   useEffect(() => {
     async function load() {
@@ -109,7 +118,11 @@ export default function JudgeEventScore() {
   // Filter contestants by area (who competes in selected area) and judge's divisions
   const currentJudge = judges.find((j) => (j.email || '').toLowerCase() === judgeEmail)
   const judgeDivisionIds = currentJudge?.divisionIds
-  const sortedAreas = [...areas].sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+  const judgeAreaIds = currentJudge?.areaIds
+  const areasForJudge = judgeAreaIds?.length
+    ? areas.filter((a) => judgeAreaIds.includes(a.id))
+    : areas
+  const sortedAreas = [...areasForJudge].sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
   const divisionOrderMap = Object.fromEntries(
     [...divisions].sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).map((d, i) => [d.id, i])
   )
@@ -141,6 +154,83 @@ export default function JudgeEventScore() {
   const maxScore = parseFloat(event?.scoringMax) || 10
   const step = 0.1
 
+  /** Writes current contestant + selected-area draft to Cloud before leaving the row (matches station behavior). */
+  const flushCurrentContestantScores = useCallback(async () => {
+    const uid = auth.currentUser?.uid
+    if (!selectedAreaId || !currentContestant || !eventId || !uid) return
+    const areaObj = areas.find((a) => a.id === selectedAreaId)
+    if (!areaObj) return
+    await persistOneJudgeContestantScores(db, {
+      eventId,
+      judgeId: uid,
+      judgeEmail,
+      contestant: currentContestant,
+      areaId: selectedAreaId,
+      area: areaObj,
+      scoresState: scores,
+      commentsState: comments,
+      minScore,
+    })
+  }, [selectedAreaId, currentContestant, eventId, areas, judgeEmail, scores, comments, minScore])
+
+  useEffect(() => {
+    if (loading || !event || showCompletionView) return
+    const cc = contestantsToScore[currentIndex]
+    if (!cc) return
+    const selectedAreaObj = selectedAreaId ? areas.find((a) => a.id === selectedAreaId) : null
+    const areasToShow = selectedAreaId && selectedAreaObj ? [selectedAreaObj] : sortedAreas
+    const firstArea = areasToShow[0]
+    if (!firstArea) return
+    const criteria = getCriteriaList(firstArea)
+    const cr = criteria[0]
+    if (!cr) return
+    const id = `score-${cc.id}-${firstArea.id}-${cr.name}`
+    const raf = requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (active?.tagName === 'TEXTAREA') return
+      if (active?.tagName === 'INPUT' && active.id && !active.id.startsWith('score-')) return
+      const el = document.getElementById(id)
+      if (el && typeof el.focus === 'function') {
+        try {
+          el.focus({ preventScroll: true })
+        } catch {
+          el.focus()
+        }
+      }
+    })
+    return () => cancelAnimationFrame(raf)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refocus only on contestant/area navigation; list refs change every render and steal comment focus
+  }, [loading, event, showCompletionView, selectedAreaId, currentIndex, scoreInputMode, currentContestant?.id])
+
+  const saveScoresRef = useRef(null)
+
+  // Keyboard shortcuts: Enter = save, ArrowRight = next, ArrowLeft = previous (when in scoring view, not in input)
+  useEffect(() => {
+    if (showCompletionView) return
+    const list = selectedAreaId ? contestantsToScore : contestants
+    const maxIdx = list.length - 1
+    const handleKeyDown = (e) => {
+      const tag = e.target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') return
+      if (e.key === 'Enter' && selectedAreaId && currentContestant && !saving) {
+        e.preventDefault()
+        saveScoresRef.current?.(currentContestant.id, selectedAreaId)
+      } else if (e.key === 'ArrowRight' && currentIndex < maxIdx) {
+        e.preventDefault()
+        void flushCurrentContestantScores().then(() => setCurrentIndex((i) => i + 1)).catch((err) => {
+          setMessage(err?.message || 'Could not save before switching contestants.')
+        })
+      } else if (e.key === 'ArrowLeft' && currentIndex > 0) {
+        e.preventDefault()
+        void flushCurrentContestantScores().then(() => setCurrentIndex((i) => i - 1)).catch((err) => {
+          setMessage(err?.message || 'Could not save before switching contestants.')
+        })
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [showCompletionView, selectedAreaId, contestantsToScore, contestants, currentIndex, currentContestant, saving, flushCurrentContestantScores])
+
   // A criterion score is "complete" (meaningfully entered) if > minScore
   function isCriterionComplete(val) {
     return val != null && parseFloat(val) > minScore
@@ -149,7 +239,7 @@ export default function JudgeEventScore() {
   function getContestantCompletion(contestantId) {
     let completedCount = 0
     let totalCount = 0
-    for (const area of areas) {
+    for (const area of areasForJudge) {
       const criteria = getCriteriaList(area)
       for (const cr of criteria) {
         totalCount++
@@ -209,28 +299,27 @@ export default function JudgeEventScore() {
   async function saveScoresForContestantAndArea(contestantId, areaId) {
     const area = areas.find((a) => a.id === areaId)
     if (!area) return
+    const uid = auth.currentUser?.uid
+    if (!uid) return
     setSaving(true)
     setMessage('')
     try {
-      const key = `${contestantId}_${areaId}`
-      const saved = scores[key] || {}
-      const criteria = getCriteriaList(area)
-      const criterionScores = {}
-      criteria.forEach((cr) => {
-        criterionScores[cr.name] = saved[cr.name] ?? minScore
-      })
-      const comment = (comments[key] || '').trim() || null
-      const docId = `${auth.currentUser.uid}_${contestantId}_${areaId}`
-      await setDoc(doc(db, 'events', eventId, 'scores', docId), {
-        judgeId: auth.currentUser.uid,
+      const contestantRow = contestantsToScore.find((c) => c.id === contestantId)
+        || contestants.find((c) => c.id === contestantId)
+        || { id: contestantId }
+      await persistOneJudgeContestantScores(db, {
+        eventId,
+        judgeId: uid,
         judgeEmail,
-        contestantId,
+        contestant: contestantRow,
         areaId,
-        scores: criterionScores,
-        comment,
-        updatedAt: new Date().toISOString(),
+        area,
+        scoresState: scores,
+        commentsState: comments,
+        minScore,
       })
-      setMessage('Scores saved.')
+      showToast('Scores saved.')
+      setMessage('')
       if (selectedAreaId) {
         const status = getAreaCompletion(areaId)
         if (status.complete) {
@@ -257,9 +346,13 @@ export default function JudgeEventScore() {
     setSaving(false)
   }
 
+  saveScoresRef.current = saveScoresForContestantAndArea
+
   async function finishScoringForArea(areaId, onSuccess) {
     const area = areas.find((a) => a.id === areaId)
     if (!area) return
+    const uid = auth.currentUser?.uid
+    if (!uid) return
     const status = getAreaCompletion(areaId)
     if (!status.complete) {
       setMessage(`Cannot finalize ${area.name}: some contestants still need scores.`)
@@ -268,8 +361,21 @@ export default function JudgeEventScore() {
     setSaving(true)
     setMessage('')
     try {
-      const rankings = []
       const listForArea = areaId === selectedAreaId ? contestantsToScore : getContestantsForArea(areaId)
+
+      await persistAllJudgeContestantsForArea(db, {
+        eventId,
+        judgeId: uid,
+        judgeEmail,
+        contestantsToPersist: listForArea,
+        areaId,
+        area,
+        scoresState: scores,
+        commentsState: comments,
+        minScore,
+      })
+
+      const rankings = []
       for (const c of listForArea) {
         const key = `${c.id}_${areaId}`
         const areaScores = scores[key] || {}
@@ -325,7 +431,13 @@ export default function JudgeEventScore() {
   if (loading) return (
     <div style={pageWrapper}>
       <div style={bgLayer} />
-      <div style={contentBase}>Loading…</div>
+      <div style={contentBase}>
+        <div style={{ marginBottom: 16 }}><div className="ch-skeleton" style={{ height: 32, width: 200, borderRadius: 8 }} /></div>
+        <SkeletonLoader variant="list" lines={4} />
+        <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {[1, 2, 3].map((i) => <div key={i} className="ch-skeleton" style={{ height: 80, borderRadius: 16 }} />)}
+        </div>
+      </div>
       <JudgeDimControl />
     </div>
   )
@@ -338,13 +450,15 @@ export default function JudgeEventScore() {
   )
 
   const btnStyle = { padding: '10px 20px', background: '#1a1a2e', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 16 }
-  const btnSecondary = { padding: '8px 16px', background: '#f0f0f0', color: 'rgba(255,255,255,0.95)', border: 'none', borderRadius: 8, cursor: 'pointer' }
+  const btnSecondary = { padding: '8px 16px', background: 'rgba(255,255,255,0.9)', color: '#1a1a2e', border: '1px solid rgba(201,162,39,0.4)', borderRadius: 8, cursor: 'pointer', fontWeight: 500 }
 
   const selectedArea = selectedAreaId ? areas.find((a) => a.id === selectedAreaId) : null
   const isSelectedAreaFinalized = selectedAreaId ? finishedAreas.has(selectedAreaId) : false
+  const currentAreaIndex = selectedAreaId ? sortedAreas.findIndex((a) => a.id === selectedAreaId) : -1
+  const contestantList = selectedAreaId ? contestantsToScore : contestants
 
   // Area list view - show when no area selected and we have areas + contestants
-  if (!selectedAreaId && areas.length > 0 && contestants.length > 0) {
+  if (!selectedAreaId && sortedAreas.length > 0 && contestants.length > 0) {
     return (
       <div style={pageWrapper}>
         <div style={bgLayer} />
@@ -537,18 +651,54 @@ export default function JudgeEventScore() {
       {selectedArea && (
         <h2 style={{ textAlign: 'center', fontSize: 20, color: '#fff', marginBottom: 8 }}>{selectedArea.name}</h2>
       )}
-      <p style={{ textAlign: 'center', color: '#fff', marginBottom: 32 }}>Score each contestant. Range: {minScore}–{maxScore}</p>
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
+        {selectedAreaId && sortedAreas.length > 0 && currentAreaIndex >= 0 && (
+          <span style={{ padding: '8px 16px', background: 'rgba(201,162,39,0.3)', borderRadius: 12, fontSize: 16, fontWeight: 600, color: '#fff' }}>
+            Area {currentAreaIndex + 1} of {sortedAreas.length}
+          </span>
+        )}
+        <span style={{ padding: '8px 16px', background: 'rgba(201,162,39,0.3)', borderRadius: 12, fontSize: 16, fontWeight: 600, color: '#fff' }}>
+          Contestant {currentIndex + 1} of {contestantList.length}
+        </span>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 12, marginBottom: 24 }}>
+        <p style={{ margin: 0, color: '#fff' }}>Score each contestant. Range: {minScore}–{maxScore}</p>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <label style={{ fontSize: 14, color: 'rgba(255,255,255,0.9)', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input
+              type="radio"
+              name="scoreInputMode"
+              checked={scoreInputMode === 'slider'}
+              onChange={() => { setScoreInputMode('slider'); try { localStorage.setItem('judgeScoreInputMode', 'slider') } catch {} }}
+              style={{ accentColor: '#1a1a2e' }}
+            />
+            Slider
+          </label>
+          <label style={{ fontSize: 14, color: 'rgba(255,255,255,0.9)', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input
+              type="radio"
+              name="scoreInputMode"
+              checked={scoreInputMode === 'number'}
+              onChange={() => { setScoreInputMode('number'); try { localStorage.setItem('judgeScoreInputMode', 'number') } catch {} }}
+              style={{ accentColor: '#1a1a2e' }}
+            />
+            Number
+          </label>
+        </div>
+      </div>
 
       {message && (
         <p style={{ padding: 12, background: message.includes('Could not') ? '#ffe0e0' : '#e0ffe0', color: '#fff', borderRadius: 8, marginBottom: 24 }}>{message}</p>
       )}
 
-      {(selectedAreaId ? contestantsToScore : contestants).length === 0 ? (
+      {contestantList.length === 0 ? (
         <p style={{ color: '#fff', textAlign: 'center' }}>
           {selectedAreaId && contestants.length > 0 ? 'No contestants in your division compete in this area.' : 'No contestants yet.'}
         </p>
-      ) : areas.length === 0 ? (
-        <p style={{ color: '#fff', textAlign: 'center' }}>No areas of competition yet. The director will add them.</p>
+      ) : sortedAreas.length === 0 ? (
+        <p style={{ color: '#fff', textAlign: 'center' }}>
+          {areas.length > 0 && judgeAreaIds?.length ? 'No areas assigned to you. Contact the director.' : 'No areas of competition yet. The director will add them.'}
+        </p>
       ) : (
         <>
           {/* Contestant dropdown - jump to any contestant */}
@@ -558,7 +708,12 @@ export default function JudgeEventScore() {
             </label>
             <select
               value={currentIndex}
-              onChange={(e) => setCurrentIndex(Number(e.target.value))}
+              onChange={(e) => {
+                const nextIdx = Number(e.target.value)
+                void flushCurrentContestantScores().then(() => setCurrentIndex(nextIdx)).catch((err) => {
+                  setMessage(err?.message || 'Could not save before switching contestants.')
+                })
+              }}
               style={{
                 width: '100%',
                 padding: 12,
@@ -569,7 +724,7 @@ export default function JudgeEventScore() {
                 cursor: 'pointer',
               }}
             >
-              {(selectedAreaId ? contestantsToScore : contestants).map((c, i) => {
+              {contestantList.map((c, i) => {
                 const completion = selectedAreaId
                   ? (() => {
                       const area = areas.find((a) => a.id === selectedAreaId)
@@ -605,7 +760,7 @@ export default function JudgeEventScore() {
               >
                 View completion status
               </button>
-              {currentIndex === (selectedAreaId ? contestantsToScore : contestants).length - 1 && (
+              {currentIndex === contestantList.length - 1 && (
                 <button
                   type="button"
                   onClick={() => setShowCompletionView(true)}
@@ -649,20 +804,41 @@ export default function JudgeEventScore() {
                       const current = scores[key] || {}
                       const val = current[cr.name] ?? minScore
                       return (
-                        <div key={cr.name} style={{ marginBottom: 16 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                            <label style={{ fontSize: 15, fontWeight: 500 }}>{cr.name}{area.useCriterionWeights ? <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.8)', fontWeight: 'normal' }}> ({(cr.weight * 100).toFixed(0)}%)</span> : null}</label>
-                            <span style={{ fontSize: 15, color: 'rgba(255,255,255,0.9)' }}>{val}</span>
+                        <div key={cr.name} style={{ marginBottom: 16 }} className="ch-score-range">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                            <label htmlFor={`score-${currentContestant?.id}-${area.id}-${cr.name}`} style={{ fontSize: 15, fontWeight: 500 }}>{cr.name}{area.useCriterionWeights ? <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.8)', fontWeight: 'normal' }}> ({(cr.weight * 100).toFixed(0)}%)</span> : null}</label>
+                            {scoreInputMode === 'slider' ? (
+                              <span style={{ fontSize: 15, color: 'rgba(255,255,255,0.9)' }}>{val}</span>
+                            ) : (
+                              <input
+                                id={`score-${currentContestant?.id}-${area.id}-${cr.name}`}
+                                type="number"
+                                min={minScore}
+                                max={maxScore}
+                                step={step}
+                                value={val}
+                                onChange={(e) => {
+                                  const v = parseFloat(e.target.value)
+                                  if (!Number.isNaN(v)) updateScore(currentContestant.id, area.id, cr.name, Math.min(maxScore, Math.max(minScore, v)))
+                                }}
+                                style={{ width: 72, padding: '6px 8px', fontSize: 15, border: '1px solid #ccc', borderRadius: 8, textAlign: 'center' }}
+                                aria-label={`Score for ${cr.name}`}
+                              />
+                            )}
                           </div>
-                          <input
-                            type="range"
-                            min={minScore}
-                            max={maxScore}
-                            step={step}
-                            value={val}
-                            onChange={(e) => updateScore(currentContestant.id, area.id, cr.name, parseFloat(e.target.value))}
-                            style={{ width: '100%', height: 8, accentColor: '#1a1a2e' }}
-                          />
+                          {scoreInputMode === 'slider' && (
+                            <input
+                              id={`score-${currentContestant?.id}-${area.id}-${cr.name}`}
+                              type="range"
+                              min={minScore}
+                              max={maxScore}
+                              step={step}
+                              value={val}
+                              onChange={(e) => updateScore(currentContestant.id, area.id, cr.name, parseFloat(e.target.value))}
+                              style={{ width: '100%', height: 8, accentColor: '#1a1a2e' }}
+                              aria-label={`Score for ${cr.name}`}
+                            />
+                          )}
                         </div>
                       )
                     })
@@ -696,20 +872,28 @@ export default function JudgeEventScore() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
             <button
               type="button"
-              onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+              onClick={() => {
+                void flushCurrentContestantScores().then(() => setCurrentIndex((i) => Math.max(0, i - 1))).catch((err) => {
+                  setMessage(err?.message || 'Could not save before switching contestants.')
+                })
+              }}
               disabled={currentIndex === 0}
               style={{ ...btnSecondary, opacity: currentIndex === 0 ? 0.5 : 1 }}
             >
               ← Previous
             </button>
             <span style={{ fontSize: 15, color: '#fff' }}>
-              {currentIndex + 1} of {(selectedAreaId ? contestantsToScore : contestants).length}
+              {currentIndex + 1} of {contestantList.length}
             </span>
             <button
               type="button"
-              onClick={() => setCurrentIndex((i) => Math.min((selectedAreaId ? contestantsToScore : contestants).length - 1, i + 1))}
-              disabled={currentIndex === (selectedAreaId ? contestantsToScore : contestants).length - 1}
-              style={{ ...btnSecondary, opacity: currentIndex === (selectedAreaId ? contestantsToScore : contestants).length - 1 ? 0.5 : 1 }}
+              onClick={() => {
+                void flushCurrentContestantScores().then(() => setCurrentIndex((i) => Math.min(contestantList.length - 1, i + 1))).catch((err) => {
+                  setMessage(err?.message || 'Could not save before switching contestants.')
+                })
+              }}
+              disabled={currentIndex === contestantList.length - 1}
+              style={{ ...btnSecondary, opacity: currentIndex === contestantList.length - 1 ? 0.5 : 1 }}
             >
               Next →
             </button>

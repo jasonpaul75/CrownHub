@@ -1,17 +1,24 @@
-import { useState, useEffect, useCallback } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useParams, useSearchParams, useNavigate } from 'react-router-dom'
 import {
   doc, getDoc, collection, getDocs, setDoc,
 } from 'firebase/firestore'
 import { signInAnonymously } from 'firebase/auth'
 import { auth, db, functions, httpsCallable } from '../firebase'
 import JudgeDimControl from '../components/JudgeDimControl'
+import SkeletonLoader from '../components/SkeletonLoader'
+import { useToast } from '../context/ToastContext'
 import { getCriteriaList, computeAreaScoreTotal } from '../criteriaUtils'
+import { persistOneJudgeContestantScores, persistAllJudgeContestantsForArea } from '../lib/judgeScoreFirestore'
 
 export default function StationJudgeScore() {
   const { eventId, judgeId } = useParams()
   const [searchParams] = useSearchParams()
   const token = searchParams.get('t')
+  const navigate = useNavigate()
+
+  /** Firestore/session identity comes from station token via registerStation — not from the URL alone (fixes broken/edited/truncated links). */
+  const [canonicalIds, setCanonicalIds] = useState(null)
 
   const [registered, setRegistered] = useState(false)
   const [registerError, setRegisterError] = useState('')
@@ -25,13 +32,23 @@ export default function StationJudgeScore() {
   const [selectedAreaId, setSelectedAreaId] = useState(null)
   const [showCompletionView, setShowCompletionView] = useState(false)
   const [loading, setLoading] = useState(true)
+  /** Shown under "Event not found" when Firestore/read failed with an error vs missing doc. */
+  const [eventLoadError, setEventLoadError] = useState('')
   const [message, setMessage] = useState('')
   const [saving, setSaving] = useState(false)
   const [judges, setJudges] = useState([])
   const [divisions, setDivisions] = useState([])
   const [returnedToMissedScores, setReturnedToMissedScores] = useState(false)
+  const [scoreInputMode, setScoreInputMode] = useState(() => {
+    try {
+      return localStorage.getItem('judgeScoreInputMode') || 'slider'
+    } catch { return 'slider' }
+  })
 
-  const currentJudge = judges.find((j) => j.id === judgeId)
+  const { showToast } = useToast()
+  const resolvedEventId = canonicalIds?.eventId ?? eventId
+  const resolvedJudgeId = canonicalIds?.judgeId ?? judgeId
+  const currentJudge = judges.find((j) => j.id === resolvedJudgeId)
   const judgeEmail = (currentJudge?.email || '').toLowerCase() || null
   const judgeName = currentJudge?.name || 'Judge'
 
@@ -44,13 +61,23 @@ export default function StationJudgeScore() {
       if (!auth.currentUser?.isAnonymous) {
         await signInAnonymously(auth)
       }
+      await auth.authStateReady()
       const registerStation = httpsCallable(functions, 'registerStation')
-      await registerStation({ token })
+      const { data } = await registerStation({ token })
+      const ce = data?.eventId
+      const cj = data?.judgeId
+      if (!ce || !cj) {
+        throw new Error('Station registration returned invalid data. Ask the director for a new link.')
+      }
+      setCanonicalIds({ eventId: ce, judgeId: cj })
+      if (ce !== eventId || cj !== judgeId) {
+        navigate(`/station/event/${ce}/judge/${cj}?t=${encodeURIComponent(token)}`, { replace: true })
+      }
       setRegistered(true)
     } catch (err) {
       setRegisterError(err.message || err.code || 'Could not activate station.')
     }
-  }, [token, eventId, judgeId])
+  }, [token, eventId, judgeId, navigate])
 
   useEffect(() => {
     if (!token || !eventId || !judgeId) {
@@ -61,10 +88,30 @@ export default function StationJudgeScore() {
   }, [token, eventId, judgeId, register])
 
   useEffect(() => {
-    if (!registered || !eventId || !judgeId) return
+    if (!registered || !canonicalIds) return
+    const evId = canonicalIds.eventId
+    const jdId = canonicalIds.judgeId
+
+    async function runStep(label, fn) {
+      try {
+        return await fn()
+      } catch (e) {
+        const code = e?.code ? String(e.code) : ''
+        const msg = e?.message ? String(e.message) : String(e)
+        throw new Error(`${label}: ${code ? `${code}: ` : ''}${msg}`)
+      }
+    }
+
     async function load() {
       try {
-        const eventSnap = await getDoc(doc(db, 'events', eventId))
+        setEventLoadError('')
+        await auth.authStateReady()
+        if (!auth.currentUser) {
+          throw new Error('Not signed in. Close this tab and open the station link again.')
+        }
+        await auth.currentUser.getIdToken()
+
+        const eventSnap = await runStep('Reading event', () => getDoc(doc(db, 'events', evId)))
         if (!eventSnap.exists()) {
           setEvent(null)
           setLoading(false)
@@ -72,14 +119,12 @@ export default function StationJudgeScore() {
         }
         setEvent({ id: eventSnap.id, ...eventSnap.data() })
 
-        const [contestantsSnap, areasSnap, scoresSnap, areaResultsSnap, judgesSnap, divisionsSnap] = await Promise.all([
-          getDocs(collection(db, 'events', eventId, 'contestants')),
-          getDocs(collection(db, 'events', eventId, 'areas')),
-          getDocs(collection(db, 'events', eventId, 'scores')),
-          getDocs(collection(db, 'events', eventId, 'areaResults')),
-          getDocs(collection(db, 'events', eventId, 'judges')),
-          getDocs(collection(db, 'events', eventId, 'divisions')),
-        ])
+        const contestantsSnap = await runStep('Reading contestants', () => getDocs(collection(db, 'events', evId, 'contestants')))
+        const areasSnap = await runStep('Reading areas', () => getDocs(collection(db, 'events', evId, 'areas')))
+        const scoresSnap = await runStep('Reading scores', () => getDocs(collection(db, 'events', evId, 'scores')))
+        const areaResultsSnap = await runStep('Reading area results', () => getDocs(collection(db, 'events', evId, 'areaResults')))
+        const judgesSnap = await runStep('Reading judges', () => getDocs(collection(db, 'events', evId, 'judges')))
+        const divisionsSnap = await runStep('Reading divisions', () => getDocs(collection(db, 'events', evId, 'divisions')))
         setJudges(judgesSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
         setDivisions(divisionsSnap.docs.map((d) => ({ id: d.id, ...d.data() })))
 
@@ -99,7 +144,7 @@ export default function StationJudgeScore() {
         const judgeComments = {}
         scoresSnap.docs.forEach((d) => {
           const data = d.data()
-          if (data.judgeId === judgeId) {
+          if (data.judgeId === jdId) {
             const key = `${data.contestantId}_${data.areaId}`
             judgeScores[key] = data.scores || {}
             if (data.comment) judgeComments[key] = data.comment
@@ -111,18 +156,25 @@ export default function StationJudgeScore() {
         const finished = new Set()
         areaResultsSnap.docs.forEach((d) => {
           const data = d.data()
-          if (data.judgeId === judgeId) finished.add(data.areaId)
+          if (data.judgeId === jdId) finished.add(data.areaId)
         })
         setFinishedAreas(finished)
       } catch (e) {
-        setMessage(e.message || 'Could not load event.')
+        setEvent(null)
+        const code = e?.code ?? ''
+        const msg = e?.message || 'Could not load event.'
+        setEventLoadError(code ? `${code}: ${msg}` : msg)
       }
       setLoading(false)
     }
     load()
-  }, [registered, eventId, judgeId])
+  }, [registered, canonicalIds])
 
-  const sortedAreas = [...areas].sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
+  const judgeAreaIds = currentJudge?.areaIds
+  const areasForJudge = judgeAreaIds?.length
+    ? areas.filter((a) => judgeAreaIds.includes(a.id))
+    : areas
+  const sortedAreas = [...areasForJudge].sort((a, b) => (a.order ?? 999) - (b.order ?? 999))
   const divisionOrderMap = Object.fromEntries(
     [...divisions].sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).map((d, i) => [d.id, i])
   )
@@ -155,6 +207,53 @@ export default function StationJudgeScore() {
   const maxScore = parseFloat(event?.scoringMax) || 10
   const step = 0.1
 
+  /** Writes current contestant + selected area criterion draft to Firestore (no navigation). Used when leaving a contestant without pressing Save. */
+  const flushCurrentContestantScores = useCallback(async () => {
+    if (!selectedAreaId || !currentContestant) return
+    const areaObj = areas.find((a) => a.id === selectedAreaId)
+    if (!areaObj) return
+    await persistOneJudgeContestantScores(db, {
+      eventId: resolvedEventId,
+      judgeId: resolvedJudgeId,
+      judgeEmail,
+      contestant: currentContestant,
+      areaId: selectedAreaId,
+      area: areaObj,
+      scoresState: scores,
+      commentsState: comments,
+      minScore,
+    })
+  }, [selectedAreaId, currentContestant, areas, resolvedEventId, resolvedJudgeId, judgeEmail, scores, comments, minScore])
+
+  useEffect(() => {
+    if (loading || !registered || !event || showCompletionView) return
+    const cc = contestantsToScore[currentIndex]
+    if (!cc) return
+    const selectedAreaObj = selectedAreaId ? areas.find((a) => a.id === selectedAreaId) : null
+    const areasToShow = selectedAreaId && selectedAreaObj ? [selectedAreaObj] : sortedAreas
+    const firstArea = areasToShow[0]
+    if (!firstArea) return
+    const criteria = getCriteriaList(firstArea)
+    const cr = criteria[0]
+    if (!cr) return
+    const id = `score-${cc.id}-${firstArea.id}-${cr.name}`
+    const raf = requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (active?.tagName === 'TEXTAREA') return
+      if (active?.tagName === 'INPUT' && active.id && !active.id.startsWith('score-')) return
+      const el = document.getElementById(id)
+      if (el && typeof el.focus === 'function') {
+        try {
+          el.focus({ preventScroll: true })
+        } catch {
+          el.focus()
+        }
+      }
+    })
+    return () => cancelAnimationFrame(raf)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- refocus only on contestant/area navigation; list refs change every render and steal comment focus
+  }, [loading, registered, event, showCompletionView, selectedAreaId, currentIndex, scoreInputMode, currentContestant?.id])
+
   function isCriterionComplete(val) {
     return val != null && parseFloat(val) > minScore
   }
@@ -162,7 +261,7 @@ export default function StationJudgeScore() {
   function getContestantCompletion(contestantId) {
     let completedCount = 0
     let totalCount = 0
-    for (const area of areas) {
+    for (const area of areasForJudge) {
       const criteria = getCriteriaList(area)
       for (const cr of criteria) {
         totalCount++
@@ -225,25 +324,25 @@ export default function StationJudgeScore() {
     setSaving(true)
     setMessage('')
     try {
-      const key = `${contestantId}_${areaId}`
-      const saved = scores[key] || {}
-      const criteria = getCriteriaList(area)
-      const criterionScores = {}
-      criteria.forEach((cr) => {
-        criterionScores[cr.name] = saved[cr.name] ?? minScore
-      })
-      const comment = (comments[key] || '').trim() || null
-      const docId = `${judgeId}_${contestantId}_${areaId}`
-      await setDoc(doc(db, 'events', eventId, 'scores', docId), {
-        judgeId,
+      const contestantRow = contestantsToScore.find((c) => c.id === contestantId)
+        || contestants.find((c) => c.id === contestantId)
+      if (!contestantRow) {
+        setMessage('This contestant is no longer in the event. Refresh the page and continue with the current roster.')
+        setSaving(false)
+        return
+      }
+      await persistOneJudgeContestantScores(db, {
+        eventId: resolvedEventId,
+        judgeId: resolvedJudgeId,
         judgeEmail,
-        contestantId,
+        contestant: contestantRow,
         areaId,
-        scores: criterionScores,
-        comment,
-        updatedAt: new Date().toISOString(),
+        area,
+        scoresState: scores,
+        commentsState: comments,
+        minScore,
       })
-      setMessage('Scores saved.')
+      showToast('Scores saved.')
       if (selectedAreaId) {
         const status = getAreaCompletion(areaId)
         if (status.complete) {
@@ -270,6 +369,36 @@ export default function StationJudgeScore() {
     setSaving(false)
   }
 
+  const saveScoresRef = useRef(saveScoresForContestantAndArea)
+  saveScoresRef.current = saveScoresForContestantAndArea
+
+  // Keyboard shortcuts: Enter = save, ArrowRight = next, ArrowLeft = previous (when in scoring view, not in input)
+  useEffect(() => {
+    if (showCompletionView) return
+    const list = selectedAreaId ? contestantsToScore : contestants
+    const maxIdx = list.length - 1
+    const handleKeyDown = (e) => {
+      const tag = e.target?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') return
+      if (e.key === 'Enter' && selectedAreaId && currentContestant && !saving) {
+        e.preventDefault()
+        saveScoresRef.current(currentContestant.id, selectedAreaId)
+      } else if (e.key === 'ArrowRight' && currentIndex < maxIdx) {
+        e.preventDefault()
+        void flushCurrentContestantScores().then(() => setCurrentIndex((i) => i + 1)).catch((err) => {
+          setMessage(err?.message || 'Could not save before switching contestants.')
+        })
+      } else if (e.key === 'ArrowLeft' && currentIndex > 0) {
+        e.preventDefault()
+        void flushCurrentContestantScores().then(() => setCurrentIndex((i) => i - 1)).catch((err) => {
+          setMessage(err?.message || 'Could not save before switching contestants.')
+        })
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [showCompletionView, selectedAreaId, contestantsToScore, contestants, currentIndex, currentContestant, saving, flushCurrentContestantScores])
+
   async function finishScoringForArea(areaId, onSuccess) {
     const area = areas.find((a) => a.id === areaId)
     if (!area) return
@@ -281,8 +410,21 @@ export default function StationJudgeScore() {
     setSaving(true)
     setMessage('')
     try {
-      const rankings = []
       const listForArea = areaId === selectedAreaId ? contestantsToScore : getContestantsForArea(areaId)
+
+      await persistAllJudgeContestantsForArea(db, {
+        eventId: resolvedEventId,
+        judgeId: resolvedJudgeId,
+        judgeEmail,
+        contestantsToPersist: listForArea,
+        areaId,
+        area,
+        scoresState: scores,
+        commentsState: comments,
+        minScore,
+      })
+
+      const rankings = []
       for (const c of listForArea) {
         const key = `${c.id}_${areaId}`
         const areaScores = scores[key] || {}
@@ -304,11 +446,11 @@ export default function StationJudgeScore() {
         return
       }
 
-      const docId = `${areaId}_${judgeId}`
-      await setDoc(doc(db, 'events', eventId, 'areaResults', docId), {
+      const docId = `${areaId}_${resolvedJudgeId}`
+      await setDoc(doc(db, 'events', resolvedEventId, 'areaResults', docId), {
         areaId,
         areaName: area.name ?? '',
-        judgeId,
+        judgeId: resolvedJudgeId,
         judgeEmail: judgeEmail ?? '',
         judgeName: judgeName ?? '',
         rankings,
@@ -325,6 +467,8 @@ export default function StationJudgeScore() {
 
   const btnStyle = { padding: '10px 20px', background: '#1a1a2e', color: '#fff', border: 'none', borderRadius: 8, cursor: 'pointer', fontSize: 16 }
   const btnSecondary = { padding: '8px 16px', background: '#f0f0f0', color: '#333', border: 'none', borderRadius: 8, cursor: 'pointer' }
+  const bannerIsErrorStyle = (m) =>
+    /could not|permission|insufficient|denied|\berror\b/i.test(m || '')
   const pageWrapper = { position: 'relative', minHeight: '100vh', color: '#fff' }
   const bgLayer = {
     position: 'absolute',
@@ -373,7 +517,12 @@ export default function StationJudgeScore() {
       <div style={pageWrapper}>
         <div style={bgLayer} />
         <div style={contentBase}>
-        <div style={{ padding: 48, textAlign: 'center', color: '#fff' }}>Loading…</div>
+        <div style={{ padding: 24, maxWidth: 560, margin: '0 auto' }}>
+          <SkeletonLoader variant="list" lines={3} />
+          <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {[1, 2, 3, 4].map((i) => <div key={i} className="ch-skeleton" style={{ height: 64, borderRadius: 12 }} />)}
+          </div>
+        </div>
         </div>
         <JudgeDimControl />
       </div>
@@ -386,7 +535,18 @@ export default function StationJudgeScore() {
         <div style={bgLayer} />
         <div style={contentBase}>
         <div style={{ maxWidth: 480, margin: '0 auto', background: 'rgba(80,60,120,0.5)', borderRadius: 16, padding: 32, textAlign: 'center', border: '1px solid rgba(201,162,39,0.5)', color: '#fff' }}>
-          <h1 style={{ margin: '0 0 16px 0', color: '#fff' }}>Event not found</h1>
+          <h1 style={{ margin: '0 0 16px 0', color: '#fff' }}>{eventLoadError ? 'Could not load this event' : 'Event not found'}</h1>
+          {!eventLoadError && (
+            <p style={{ color: 'rgba(255,255,255,0.88)', margin: 0, lineHeight: 1.45 }}>
+              The event ID in your link doesn’t match anything in Firebase. Copy the station link directly from director email / SMS —
+              handwritten IDs can confuse <strong>I</strong>, <strong>l</strong>, and <strong>1</strong>.
+            </p>
+          )}
+          {eventLoadError && (
+            <p style={{ color: 'rgba(255,200,200,0.95)', margin: '16px 0 0', lineHeight: 1.45, fontSize: 14 }}>
+              {eventLoadError}
+            </p>
+          )}
         </div>
         </div>
         <JudgeDimControl />
@@ -396,6 +556,8 @@ export default function StationJudgeScore() {
 
   const selectedArea = selectedAreaId ? areas.find((a) => a.id === selectedAreaId) : null
   const isSelectedAreaFinalized = selectedAreaId ? finishedAreas.has(selectedAreaId) : false
+  const currentAreaIndex = selectedAreaId ? sortedAreas.findIndex((a) => a.id === selectedAreaId) : -1
+  const contestantList = selectedAreaId ? contestantsToScore : contestants
 
   if (!selectedAreaId && areas.length > 0 && contestants.length > 0) {
     return (
@@ -482,7 +644,7 @@ export default function StationJudgeScore() {
         </h2>
 
         {message && (
-          <p style={{ padding: 12, background: message.includes('Could not') ? 'rgba(200,80,80,0.4)' : 'rgba(80,180,80,0.4)', color: '#fff', borderRadius: 12, marginBottom: 24 }}>{message}</p>
+          <p style={{ padding: 12, background: bannerIsErrorStyle(message) ? 'rgba(200,80,80,0.4)' : 'rgba(80,180,80,0.4)', color: '#fff', borderRadius: 12, marginBottom: 24 }}>{message}</p>
         )}
 
         {areasToShow.map((area) => {
@@ -563,13 +725,47 @@ export default function StationJudgeScore() {
       {selectedArea && (
         <h2 style={{ textAlign: 'center', fontSize: 20, color: '#fff', marginBottom: 8 }}>{selectedArea.name}</h2>
       )}
-      <p style={{ textAlign: 'center', color: 'rgba(255,255,255,0.9)', marginBottom: 32 }}>Score each contestant. Range: {minScore}–{maxScore}</p>
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 12, marginBottom: 24, flexWrap: 'wrap' }}>
+        {selectedAreaId && sortedAreas.length > 0 && currentAreaIndex >= 0 && (
+          <span style={{ padding: '8px 16px', background: 'rgba(201,162,39,0.3)', borderRadius: 12, fontSize: 16, fontWeight: 600, color: '#fff' }}>
+            Area {currentAreaIndex + 1} of {sortedAreas.length}
+          </span>
+        )}
+        <span style={{ padding: '8px 16px', background: 'rgba(201,162,39,0.3)', borderRadius: 12, fontSize: 16, fontWeight: 600, color: '#fff' }}>
+          Contestant {currentIndex + 1} of {contestantList.length}
+        </span>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 12, marginBottom: 24 }}>
+        <p style={{ margin: 0, color: 'rgba(255,255,255,0.9)' }}>Score each contestant. Range: {minScore}–{maxScore}</p>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <label style={{ fontSize: 14, color: 'rgba(255,255,255,0.9)', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input
+              type="radio"
+              name="scoreInputMode"
+              checked={scoreInputMode === 'slider'}
+              onChange={() => { setScoreInputMode('slider'); try { localStorage.setItem('judgeScoreInputMode', 'slider') } catch {} }}
+              style={{ accentColor: '#1a1a2e' }}
+            />
+            Slider
+          </label>
+          <label style={{ fontSize: 14, color: 'rgba(255,255,255,0.9)', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input
+              type="radio"
+              name="scoreInputMode"
+              checked={scoreInputMode === 'number'}
+              onChange={() => { setScoreInputMode('number'); try { localStorage.setItem('judgeScoreInputMode', 'number') } catch {} }}
+              style={{ accentColor: '#1a1a2e' }}
+            />
+            Number
+          </label>
+        </div>
+      </div>
 
       {message && (
-        <p style={{ padding: 12, background: message.includes('Could not') ? 'rgba(200,80,80,0.4)' : 'rgba(80,180,80,0.4)', color: '#fff', borderRadius: 12, marginBottom: 24 }}>{message}</p>
+        <p style={{ padding: 12, background: bannerIsErrorStyle(message) ? 'rgba(200,80,80,0.4)' : 'rgba(80,180,80,0.4)', color: '#fff', borderRadius: 12, marginBottom: 24 }}>{message}</p>
       )}
 
-      {(selectedAreaId ? contestantsToScore : contestants).length === 0 ? (
+      {contestantList.length === 0 ? (
         <p style={{ color: '#fff', textAlign: 'center' }}>
           {selectedAreaId && contestants.length > 0 ? 'No contestants in your division compete in this area.' : 'No contestants yet.'}
         </p>
@@ -581,10 +777,15 @@ export default function StationJudgeScore() {
             <label style={{ display: 'block', fontSize: 14, fontWeight: 500, marginBottom: 8, color: '#fff' }}>Jump to contestant</label>
             <select
               value={currentIndex}
-              onChange={(e) => setCurrentIndex(Number(e.target.value))}
+              onChange={(e) => {
+                const nextIdx = Number(e.target.value)
+                void flushCurrentContestantScores().then(() => setCurrentIndex(nextIdx)).catch((err) => {
+                  setMessage(err?.message || 'Could not save before switching contestants.')
+                })
+              }}
               style={{ width: '100%', padding: 12, fontSize: 16, border: '1px solid #ccc', borderRadius: 8, background: '#fff', cursor: 'pointer' }}
             >
-              {(selectedAreaId ? contestantsToScore : contestants).map((c, i) => {
+              {contestantList.map((c, i) => {
                 const completion = selectedAreaId
                   ? (() => {
                       const area = areas.find((a) => a.id === selectedAreaId)
@@ -613,7 +814,7 @@ export default function StationJudgeScore() {
           {!selectedAreaId && (
             <div style={{ marginBottom: 24, display: 'flex', gap: 8 }}>
               <button type="button" onClick={() => setShowCompletionView(true)} style={{ ...btnSecondary, flex: 1 }}>View completion status</button>
-              {currentIndex === (selectedAreaId ? contestantsToScore : contestants).length - 1 && (
+              {currentIndex === contestantList.length - 1 && (
                 <button type="button" onClick={() => setShowCompletionView(true)} style={{ ...btnStyle, flex: 1 }}>Finish & view summary</button>
               )}
             </div>
@@ -642,20 +843,41 @@ export default function StationJudgeScore() {
                       const current = scores[key] || {}
                       const val = current[cr.name] ?? minScore
                       return (
-                        <div key={cr.name} style={{ marginBottom: 16 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                            <label style={{ fontSize: 15, fontWeight: 500, color: '#fff' }}>{cr.name}{area.useCriterionWeights ? <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.8)', fontWeight: 'normal' }}> ({(cr.weight * 100).toFixed(0)}%)</span> : null}</label>
-                            <span style={{ fontSize: 15, color: 'rgba(255,255,255,0.9)' }}>{val}</span>
+                        <div key={cr.name} style={{ marginBottom: 16 }} className="ch-score-range">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                            <label htmlFor={`score-${currentContestant?.id}-${area.id}-${cr.name}`} style={{ fontSize: 15, fontWeight: 500, color: '#fff' }}>{cr.name}{area.useCriterionWeights ? <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.8)', fontWeight: 'normal' }}> ({(cr.weight * 100).toFixed(0)}%)</span> : null}</label>
+                            {scoreInputMode === 'slider' ? (
+                              <span style={{ fontSize: 15, color: 'rgba(255,255,255,0.9)' }}>{val}</span>
+                            ) : (
+                              <input
+                                id={`score-${currentContestant?.id}-${area.id}-${cr.name}`}
+                                type="number"
+                                min={minScore}
+                                max={maxScore}
+                                step={step}
+                                value={val}
+                                onChange={(e) => {
+                                  const v = parseFloat(e.target.value)
+                                  if (!Number.isNaN(v)) updateScore(currentContestant.id, area.id, cr.name, Math.min(maxScore, Math.max(minScore, v)))
+                                }}
+                                style={{ width: 72, padding: '6px 8px', fontSize: 15, border: '1px solid #ccc', borderRadius: 8, textAlign: 'center' }}
+                                aria-label={`Score for ${cr.name}`}
+                              />
+                            )}
                           </div>
-                          <input
-                            type="range"
-                            min={minScore}
-                            max={maxScore}
-                            step={step}
-                            value={val}
-                            onChange={(e) => updateScore(currentContestant.id, area.id, cr.name, parseFloat(e.target.value))}
-                            style={{ width: '100%', height: 8, accentColor: '#1a1a2e' }}
-                          />
+                          {scoreInputMode === 'slider' && (
+                            <input
+                              id={`score-${currentContestant?.id}-${area.id}-${cr.name}`}
+                              type="range"
+                              min={minScore}
+                              max={maxScore}
+                              step={step}
+                              value={val}
+                              onChange={(e) => updateScore(currentContestant.id, area.id, cr.name, parseFloat(e.target.value))}
+                              style={{ width: '100%', height: 8, accentColor: '#1a1a2e' }}
+                              aria-label={`Score for ${cr.name}`}
+                            />
+                          )}
                         </div>
                       )
                     })
@@ -687,20 +909,28 @@ export default function StationJudgeScore() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
             <button
               type="button"
-              onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+              onClick={() => {
+                void flushCurrentContestantScores().then(() => setCurrentIndex((i) => Math.max(0, i - 1))).catch((err) => {
+                  setMessage(err?.message || 'Could not save before switching contestants.')
+                })
+              }}
               disabled={currentIndex === 0}
               style={{ ...btnSecondary, opacity: currentIndex === 0 ? 0.5 : 1 }}
             >
               ← Previous
             </button>
             <span style={{ fontSize: 15, color: '#fff' }}>
-              {currentIndex + 1} of {(selectedAreaId ? contestantsToScore : contestants).length}
+              {currentIndex + 1} of {contestantList.length}
             </span>
             <button
               type="button"
-              onClick={() => setCurrentIndex((i) => Math.min((selectedAreaId ? contestantsToScore : contestants).length - 1, i + 1))}
-              disabled={currentIndex === (selectedAreaId ? contestantsToScore : contestants).length - 1}
-              style={{ ...btnSecondary, opacity: currentIndex === (selectedAreaId ? contestantsToScore : contestants).length - 1 ? 0.5 : 1 }}
+              onClick={() => {
+                void flushCurrentContestantScores().then(() => setCurrentIndex((i) => Math.min(contestantList.length - 1, i + 1))).catch((err) => {
+                  setMessage(err?.message || 'Could not save before switching contestants.')
+                })
+              }}
+              disabled={currentIndex === contestantList.length - 1}
+              style={{ ...btnSecondary, opacity: currentIndex === contestantList.length - 1 ? 0.5 : 1 }}
             >
               Next →
             </button>
